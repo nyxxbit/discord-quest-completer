@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * Plugin settings, exposed in Vencord's plugin settings UI.
  * Persisted via Vencord's DataStore.
  */

@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * FIFO request queue with exponential backoff and rate-limit awareness.
  * Single serialized queue for quest progress/enrollment POSTs.
  *
@@ -15,7 +17,7 @@
  *     already on the wire is allowed to settle, but its continuation stays dead.
  */
 
-import { companionFailure, COMPANION_EVENT_CODES, emitCompanionEvent } from "./companionEvents";
+import { COMPANION_EVENT_CODES, companionFailure, emitCompanionEvent } from "./companionEvents";
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const rnd = (min: number, max: number): number => Math.floor(Math.random() * (max - min + 1)) + min;

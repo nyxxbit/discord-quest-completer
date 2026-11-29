@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * Native (main-process) IPC handlers. Discord's renderer CSP blocks
  * connect-src to *.discordsays.com, so the ACHIEVEMENT bypass has to
  * round-trip those POSTs through the main process where Node fetch

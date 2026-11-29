@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * Monkey-patches Discord's RunningGameStore so the client believes a
  * game process is running. Mirrors the Patcher module in ./index.js.
  *
@@ -111,7 +113,7 @@ export class Patcher {
 
     private toggle(on: boolean): void {
         const S = this.stores.RunStore;
-        const real = this.real;
+        const { real } = this;
 
         if (on && !this.active) {
             S.getRunningGames = () => [...real.getRunningGames.call(S), ...this.games];

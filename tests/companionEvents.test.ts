@@ -1,15 +1,21 @@
+/*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
     clearCompanionEventListeners,
-    companionFailure,
-    COMPANION_EVENT_CODES,
     COMPANION_EVENT_CODE_STABILITY,
+    COMPANION_EVENT_CODES,
+    type CompanionEvent,
+    companionFailure,
     emitCompanionEvent,
     sanitizeCompanionText,
     subscribeCompanionEvents,
-    type CompanionEvent,
 } from "../companionEvents";
 
 const flushCompanionEvents = (): Promise<void> => new Promise(resolve => queueMicrotask(resolve));

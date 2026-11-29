@@ -11,6 +11,7 @@ on:
     paths:
       - "*.ts"
       - "tests/**/*.ts"
+      - "index.js"
       - "tools/orion-relay/**"
       - "tools/tests/relay-regression.py"
       - ".github/workflows/tests.yml"
@@ -19,6 +20,7 @@ on:
     paths:
       - "*.ts"
       - "tests/**/*.ts"
+      - "index.js"
       - "tools/orion-relay/**"
       - "tools/tests/relay-regression.py"
       - ".github/workflows/tests.yml"

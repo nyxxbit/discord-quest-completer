@@ -1,4 +1,10 @@
 /*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
+/*
  * OrionQuests userscript <-> plugin parity.
  *
  * index.js is the standalone userscript and carries its own copy of the pure helpers that the

@@ -294,3 +294,15 @@ lifecycle messages that exist before the `Logger` does, and no companion should 
 ## Contributing
 
 See `CONTRIBUTING.md` in the repo root.
+
+### Optional companion quest exclusions (Vencord plugin)
+
+`setExcludedQuests(accountId: string, questIds: readonly string[]): boolean` synchronously replaces the complete in-memory exclusion policy for the currently confirmed account. An empty array clears it; malformed input, a different/unknown account, or a reentrant replacement is rejected. The policy is independent of manual pause intent, applies before selection and resume, and cancels queued/active generations using the existing cleanup and settlement rules. A started generation retains ownership until its work settles. Cancellation prevents subsequent task-owned work but cannot recall a request Discord already received. The account is checked again immediately before applying the validated replacement and before acknowledging it. Removing an exclusion restores eligibility only: it does not start a stopped engine or clear a manual pause. Engine Stop/Start preserves the policy; account change and plugin disable clear it. Duplicate account notifications are idempotent once the new identity is reconciled. Cancellation and release hold the generation reservation across synchronous abort/cleanup callbacks, and a callback cannot retire or drain the same generation recursively. A companion that withdraws its policy while Orion stays enabled must explicitly send an empty replacement. No userscript or companion dependency is introduced.
+
+### Run lifecycle ownership
+
+Deferred Stop callbacks are scoped to the requesting run. Synchronous Start/Stop reentry during destructive teardown cannot publish or tear down another run, while observers may still start a new run after ordinary teardown has finished. A settling worker retires an orphaned RUNNING row only when it still owns that exact row and the active run; paused, terminal and replacement rows remain untouched.
+
+Pause publishes its row only if the original account and current pause intent still own the mutation after synchronous cancellation. A newer Resume may publish QUEUE before the old generation settles, but it cannot revive that generation. Duplicate confirmed account notifications do not reset an already reconciled session.
+
+GAME/STREAM handlers track attempted dispatcher listener acquisitions individually and roll back a partial subscription, including synchronous cancellation during setup. Completion callbacks remain owned by the handler promise until they settle, even after task cancellation removes the process/stream and listener resources; rejection propagates to the worker's existing recovery path.
