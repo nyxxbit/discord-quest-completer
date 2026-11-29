@@ -1,7 +1,7 @@
 /*
- * OrionQuests per-request cancellation regression tests.
- * Run from a Vencord checkout:
- * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/traffic.test.ts
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
  */
 
 import assert from "node:assert/strict";
@@ -10,8 +10,8 @@ import test from "node:test";
 import {
     clearCompanionEventListeners,
     COMPANION_EVENT_CODES,
-    subscribeCompanionEvents,
     type CompanionEvent,
+    subscribeCompanionEvents,
 } from "../companionEvents";
 import { Traffic } from "../traffic";
 

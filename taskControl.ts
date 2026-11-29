@@ -1,10 +1,7 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
- * Per-quest task lifetime tracking. A TaskControl belongs to exactly one
- * scheduler generation and never becomes active again after cancellation.
  */
 
 export type Cleanup = () => void;
@@ -31,7 +28,6 @@ export function waitForTaskDelay(ms: number, signal: AbortSignal): Promise<boole
 
     return new Promise<boolean>(resolve => {
         let settled = false;
-        let timer: ReturnType<typeof setTimeout>;
 
         const finish = (completed: boolean) => {
             if (settled) return;
@@ -42,7 +38,7 @@ export function waitForTaskDelay(ms: number, signal: AbortSignal): Promise<boole
         };
         const onAbort = () => finish(false);
 
-        timer = setTimeout(() => finish(true), Math.max(0, ms));
+        const timer = setTimeout(() => finish(true), Math.max(0, ms));
         signal.addEventListener("abort", onAbort, { once: true });
     });
 }

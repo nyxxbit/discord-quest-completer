@@ -16,6 +16,10 @@ on:
       - "*.ts"
       - "*.tsx"
       - "tests/**/*.ts"
+      - "index.js"
+      - "eslint.config.mjs"
+      - "scripts/prepare-vencord-lint.mjs"
+      - "scripts/header-mit.txt"
       - ".github/workflows/vencord-plugin.yml"
   pull_request:
     branches: [main]
@@ -23,6 +27,10 @@ on:
       - "*.ts"
       - "*.tsx"
       - "tests/**/*.ts"
+      - "index.js"
+      - "eslint.config.mjs"
+      - "scripts/prepare-vencord-lint.mjs"
+      - "scripts/header-mit.txt"
       - ".github/workflows/vencord-plugin.yml"
 
 jobs:
@@ -66,7 +74,9 @@ jobs:
 
       - name: Lint plugin
         working-directory: vencord
-        run: pnpm lint src/userplugins/discord-quest-completer
+        run: |
+          node src/userplugins/discord-quest-completer/scripts/prepare-vencord-lint.mjs
+          pnpm exec oxlint -c .orion-oxlintrc.json src/userplugins/discord-quest-completer
 
       - name: Build
         working-directory: vencord

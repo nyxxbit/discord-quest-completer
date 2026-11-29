@@ -1,13 +1,13 @@
 /*
- * OrionQuests scheduler metadata regression tests.
- * Run from a Vencord checkout:
- * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/schedulerMetadata.test.ts
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { schedulerLaneForTaskType, SchedulerMetadata, type SchedulerLane, type SchedulerTaskView } from "../schedulerMetadata";
+import { type SchedulerLane, schedulerLaneForTaskType, SchedulerMetadata, type SchedulerTaskView } from "../schedulerMetadata";
 import { TaskControlRegistry } from "../taskControl";
 import type { TaskType } from "../types";
 

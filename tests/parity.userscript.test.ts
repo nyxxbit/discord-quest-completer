@@ -1,15 +1,7 @@
 /*
- * OrionQuests userscript <-> plugin parity.
- *
- * index.js is the standalone userscript and carries its own copy of the pure helpers that the
- * plugin keeps in the tested .ts modules. Nothing imports index.js, so that copy has no
- * regression net and can drift from the .ts the rest of the suite proves. This harness reads the
- * real function bodies straight out of index.js and runs them against the plugin's real
- * functions over one shared corpus, so a drift on either side fails here instead of reaching a
- * user.
- *
- * Run from a Vencord checkout:
- * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/parity.userscript.test.ts
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
  */
 
 import assert from "node:assert/strict";

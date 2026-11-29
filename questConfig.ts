@@ -1,9 +1,7 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
- * Pure helpers for Discord's legacy taskConfig and current taskConfigV2 shapes.
  */
 
 import type { DetectedTask, Quest, QuestOutcome, RunSummary, TaskType } from "./types";
@@ -303,9 +301,9 @@ export function pickExecutable(executables: unknown, cleanName: string): { exeNa
     // the same game from one run to the next. Rank them instead, and break ties by name, so the
     // same app always produces the same answer.
     const rank = (n: string): string => [
-        /(^|[-_./ ])test([-_. ]|\.exe$)/i.test(n) ? "1" : "0",   // an internal build
-        /launcher/i.test(n) ? "1" : "0",                          // the launcher, not the game
-        n.includes("/") ? "1" : "0",                              // needs a directory guessed
+        /(^|[-_./ ])test([-_. ]|\.exe$)/i.test(n) ? "1" : "0", // an internal build
+        /launcher/i.test(n) ? "1" : "0", // the launcher, not the game
+        n.includes("/") ? "1" : "0", // needs a directory guessed
         n,
     ].join("");
     const chosen = win32.slice().sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))[0];

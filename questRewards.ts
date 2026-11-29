@@ -1,9 +1,7 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
- * Pure helpers for the Orb payout Discord attaches to a quest's rewardsConfig.
  */
 
 export interface OrbReward {

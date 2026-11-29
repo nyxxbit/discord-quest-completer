@@ -1,21 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
- * FIFO request queue with exponential backoff and rate-limit awareness.
- * Single serialized queue for quest progress/enrollment POSTs.
- *
- * Decisions:
- *   - 429 / 5xx → retryable, backoff with jitter, up to MAX_RETRIES.
- *   - 4xx (except 429) → reject to caller, who decides skip vs surface.
- *   - Global 429 freezes the whole queue; endpoint 429 reschedules just
- *     that request.
- *   - Per-task AbortSignal cancels queued/backoff work synchronously. A POST
- *     already on the wire is allowed to settle, but its continuation stays dead.
  */
 
-import { companionFailure, COMPANION_EVENT_CODES, emitCompanionEvent } from "./companionEvents";
+import { COMPANION_EVENT_CODES, companionFailure, emitCompanionEvent } from "./companionEvents";
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const rnd = (min: number, max: number): number => Math.floor(Math.random() * (max - min + 1)) + min;

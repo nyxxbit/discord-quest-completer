@@ -1,3 +1,9 @@
+/*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
 // Minimal flat config for Orion (single-file IIFE, no build system).
 // Run locally with: npx eslint@9 index.js
 export default [

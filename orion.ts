@@ -1,11 +1,7 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
- * Main orchestration. Loads stores via Vencord's webpack helpers,
- * runs the cycle loop that JIT-enrolls and dispatches handlers per
- * task type, and surfaces progress through the dashboard registry.
  */
 
 import { SettingsStore } from "@api/Settings";
@@ -14,12 +10,12 @@ import { findByProps, findStore } from "@webpack";
 import { FluxDispatcher, RestAPI } from "@webpack/common";
 
 import { isConfirmedDifferentAccount } from "./accountIdentity";
-import { companionFailure, COMPANION_EVENT_CODES, emitCompanionEvent } from "./companionEvents";
+import { COMPANION_EVENT_CODES, companionFailure, emitCompanionEvent } from "./companionEvents";
 import { setAchievementBypassHook, setOrbQuestsOnlyHook } from "./hooks";
 import { Patcher } from "./patcher";
 import { questBlocker, recordOutcome, selectQuestTaskConfig, summarizeRun, summarizeSharedGameQuests, taskEntries } from "./questConfig";
 import { orbBalance, questOrbReward } from "./questRewards";
-import { schedulerLaneForTaskType, schedulerMetadata, type SchedulerLane, type SchedulerSnapshot, type SchedulerTaskView } from "./schedulerMetadata";
+import { type SchedulerLane, schedulerLaneForTaskType, schedulerMetadata, type SchedulerSnapshot, type SchedulerTaskView } from "./schedulerMetadata";
 import { settings } from "./settings";
 import { TaskControlRegistry, type TaskLifecycle } from "./taskControl";
 import { TaskRunner } from "./tasks";
@@ -97,8 +93,6 @@ const dashboard = new Map<string, DashboardEntry>();
 const dashboardListeners = new Set<() => void>();
 let stores: Stores | null = null;
 let patcher: Patcher | null = null;
-let traffic: Traffic | null = null;
-let tasks: TaskRunner | null = null;
 let questStore: any = null;
 let userStore: any = null;
 let virtualCurrencyStore: any = null;
@@ -508,8 +502,7 @@ async function runConcurrent(
             if (!isRunActive(runId, runRuntime)) break;
             if (!task.isActive()) continue;
 
-            let p!: Promise<void>;
-            p = task.run()
+            const p = task.run()
                 .catch(error => logger.error("[Task] Worker rejected unexpectedly:", error))
                 .finally(() => executing.delete(p));
             executing.add(p);
@@ -1195,8 +1188,7 @@ export async function startOrion(): Promise<void> {
             error: (...args) => logger.error(...args),
             debug: (...args) => debug(logger, ...args),
         });
-        let runTasks!: TaskRunner;
-        runTasks = new TaskRunner(runStores, runTraffic, runPatcher, runRuntime, {
+        const runTasks = new TaskRunner(runStores, runTraffic, runPatcher, runRuntime, {
             onProgress: (id, info) => {
                 // Null-tolerant, for the same reason isRunActive and taskLifecycle.isActive are:
                 // a momentary blank identity is an observation gap, not a different user. Strict
@@ -1213,8 +1205,6 @@ export async function startOrion(): Promise<void> {
 
         stores = runStores;
         patcher = runPatcher;
-        traffic = runTraffic;
-        tasks = runTasks;
 
         setAchievementBypassHook(enabled => {
             if (!enabled || !isRunActive(runId, runRuntime)) return;
@@ -1322,8 +1312,6 @@ export function stopOrion(): void {
     }
     patcher = null;
     stores = null;
-    traffic = null;
-    tasks = null;
 
     const stopMessage = failed > 0 ? `${failed} cleanup(s) threw, see errors above.` : "All cleanups flushed cleanly.";
     logger.info(`Stopped. ${stopMessage}`);

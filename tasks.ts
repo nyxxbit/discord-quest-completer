@@ -1,20 +1,17 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
- * Per-task-type handlers. Mirrors the Tasks module in ./index.js,
- * minus the DOM render/dashboard concerns. Phases 3-4 ported here.
  */
 
 import { Logger } from "@utils/Logger";
 import type { PluginNative } from "@utils/types";
 
 import {
-    companionFailure,
     COMPANION_EVENT_CODES,
-    emitCompanionEvent,
     type CompanionEventFailure,
+    companionFailure,
+    emitCompanionEvent,
 } from "./companionEvents";
 import { HeartbeatWatchdog } from "./heartbeatWatchdog";
 import { cleanupCreatedOAuthGrants } from "./oauthLifecycle";
@@ -448,6 +445,7 @@ export class TaskRunner {
                 if (cleaned) return;
                 cleaned = true;
                 clearTimeout(safetyTimer);
+                safetyTimer = undefined;
                 watchdog?.stop();
                 if (subscribed) {
                     try { this.stores.Dispatcher?.unsubscribe(HEARTBEAT_EVT, check); }
