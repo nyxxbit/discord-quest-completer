@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Pure quest-target resolution for the /orion pause/resume command.
+ */
+
 export interface QuestTargetCandidate {
     id: string;
     name: string;

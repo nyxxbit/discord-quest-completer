@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Per-task-type handlers. Mirrors the Tasks module in ./index.js,
+ * minus the DOM render/dashboard concerns. Phases 3-4 ported here.
+ */
+
 import { Logger } from "@utils/Logger";
 import type { PluginNative } from "@utils/types";
 
@@ -402,7 +407,7 @@ export class TaskRunner {
         const gameData = await this.fetchGameData(t.appId, t.name);
         if (!this.isTaskActive(t)) return;
 
-        return new Promise<void>(resolve => {
+        return new Promise<void>((resolve, reject) => {
             if (!this.isTaskActive(t)) { resolve(); return; }
 
             const pid = rnd(2500, 12500) * 4;
@@ -430,7 +435,12 @@ export class TaskRunner {
             let cleaned = false;
             let spoofReleased = false;
             let safetyTimer: number | undefined;
-            let subscribed = false;
+            let completionPending = false;
+            const subscriptions = new Map<string, (event: any) => void>();
+            const unsubscribe = (event: string, handler: (event: any) => void) => {
+                try { this.stores.Dispatcher?.unsubscribe(event, handler); }
+                catch (e: any) { debug(logger, `[System] Dispatcher unsubscribe failed: ${e?.message}`); }
+            };
             // Created below, after the spoof is installed, but cleanup can run before that.
             let watchdog: HeartbeatWatchdog | null = null;
             let heartbeatConsecutiveFailures = 0;
@@ -447,12 +457,9 @@ export class TaskRunner {
                 clearTimeout(safetyTimer);
                 safetyTimer = undefined;
                 watchdog?.stop();
-                if (subscribed) {
-                    try { this.stores.Dispatcher?.unsubscribe(HEARTBEAT_EVT, check); }
-                    catch (e: any) { debug(logger, `[System] Dispatcher unsubscribe failed: ${e?.message}`); }
-                    try { this.stores.Dispatcher?.unsubscribe(HEARTBEAT_FAIL_EVT, onFail); }
-                    catch (e: any) { debug(logger, `[System] Dispatcher unsubscribe failed: ${e?.message}`); }
-                }
+                const acquired = [...subscriptions];
+                subscriptions.clear();
+                for (const [event, handler] of acquired) unsubscribe(event, handler);
             };
 
             const releaseSpoof = () => {
@@ -464,7 +471,12 @@ export class TaskRunner {
 
             const finish = () => { stopWatching(); releaseSpoof(); };
 
-            const abort = () => { finish(); resolve(); };
+            const abort = () => {
+                finish();
+                // Cleanup can be immediate, but the generation still owns completion/claim
+                // work until the callback settles. Do not release it via an early resolve.
+                if (!completionPending) resolve();
+            };
 
             // Install the task-owned cleanup immediately after the resource appears. If Pause
             // lands in this narrow setup window, addCleanup fails and we roll the resource back
@@ -547,19 +559,33 @@ export class TaskRunner {
             watchdog.start();
 
             const check = (d: any) => {
-                if (!this.isTaskActive(t)) { finish(); resolve(); return; }
+                if (cleaned) return;
+                if (!this.isTaskActive(t)) { abort(); return; }
                 if (d?.questId !== q.id) return;
                 heartbeatConsecutiveFailures = 0;
                 lastHeartbeatFailure = null;
                 watchdog?.beat();
                 const prog = this.readProgress(d.userStatus, key);
                 this.cb.onProgress(q.id, { name: t.name, type, cur: prog, max: t.target, status: "RUNNING" });
+                if (cleaned) return;
                 if (prog >= t.target) {
                     stopWatching();
-                    if (!this.isTaskActive(t)) { releaseSpoof(); resolve(); return; }
-                    this.cb.onComplete(q, t)
-                        .then(() => this.linger(t, type, gameData.name))
-                        .finally(() => { releaseSpoof(); resolve(); });
+                    if (!this.isTaskActive(t)) { abort(); return; }
+                    completionPending = true;
+                    // Keep both fulfillment and rejection owned by the worker promise.
+                    // A cancellation during onComplete must not release its reservation early.
+                    void (async () => {
+                        try {
+                            await this.cb.onComplete(q, t);
+                            if (this.isTaskActive(t)) await this.linger(t, type, gameData.name);
+                            resolve();
+                        } catch (error) {
+                            reject(error);
+                        } finally {
+                            completionPending = false;
+                            releaseSpoof();
+                        }
+                    })();
                 }
             };
 
@@ -567,7 +593,8 @@ export class TaskRunner {
             // 60s tick, so one failure is not a verdict and must not be treated as silence.
             // The watchdog decides what to do with it; consecutive failures are what give up.
             const onFail = (d: any) => {
-                if (!this.isTaskActive(t)) { finish(); resolve(); return; }
+                if (cleaned) return;
+                if (!this.isTaskActive(t)) { abort(); return; }
                 if (d?.questId !== q.id) return;
                 const details = heartbeatErrorDetails(d);
                 heartbeatConsecutiveFailures++;
@@ -594,10 +621,20 @@ export class TaskRunner {
                 });
             };
 
+            const subscribe = (event: string, handler: (event: any) => void) => {
+                if (cleaned || !this.isTaskActive(t)) return;
+                // Record even an attempted acquisition: subscribe() may register then throw,
+                // or synchronously reenter cancellation before it returns.
+                subscriptions.set(event, handler);
+                try { this.stores.Dispatcher?.subscribe(event, handler); }
+                finally {
+                    if (cleaned) unsubscribe(event, handler);
+                }
+            };
             try {
-                this.stores.Dispatcher?.subscribe(HEARTBEAT_EVT, check);
-                this.stores.Dispatcher?.subscribe(HEARTBEAT_FAIL_EVT, onFail);
-                subscribed = true;
+                subscribe(HEARTBEAT_EVT, check);
+                subscribe(HEARTBEAT_FAIL_EVT, onFail);
+                if (!this.isTaskActive(t)) abort();
             } catch (e: any) {
                 if (this.isTaskActive(t)) this.failTask(q, t, `Heartbeat subscription failed: ${e?.message ?? e}`);
                 abort();

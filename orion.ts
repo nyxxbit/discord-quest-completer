@@ -4,6 +4,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Main orchestration. Loads stores via Vencord's webpack helpers,
+ * runs the cycle loop that JIT-enrolls and dispatches handlers per
+ * task type, and surfaces progress through the dashboard registry.
+ */
+
 import { SettingsStore } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import { findByProps, findStore } from "@webpack";
@@ -108,6 +114,8 @@ let lastRunOutcome: string | null = null;
 let accountResetInProgress = false;
 let dashboardDispatchDepth = 0;
 let stopQueued = false;
+let stoppingRun = false;
+let replacingExclusions = false;
 
 function retryableHttpStatus(error: any): boolean {
     const status = error?.status ?? error?.statusCode ?? error?.httpStatus;
@@ -272,6 +280,7 @@ function emitDashboard(): void {
 
 function setEntry(id: string, partial: Partial<DashboardEntry> & { name: string; type: TaskType; cur: number; max: number; status: string; }): void {
     if (!RUNTIME.running && (partial.status === "RUNNING" || partial.status === "QUEUE")) return;
+    if (taskControls.isExcluded(id) && (partial.status === "RUNNING" || partial.status === "QUEUE" || partial.status === "PENDING")) return;
 
     const prev = dashboard.get(id) ?? { id, claimable: false, actionRequired: null, reason: null } as DashboardEntry;
     const carried = partial.status === "FAILED" || "reason" in partial ? {} : { reason: null };
@@ -287,6 +296,10 @@ function removeEntry(id: string): void {
 /** Clear every object owned by the previous Discord account without observer re-entry. */
 export function resetForAccountChange(): void {
     if (accountResetInProgress) return;
+    // A companion read or API call may have reconciled the transition before the
+    // UserStore notification arrives. A late duplicate must not clear the new session.
+    const current = getCurrentUserId();
+    if (current !== null && current === sessionOwnerUserId) return;
     accountResetInProgress = true;
     emitCompanionEvent({
         code: COMPANION_EVENT_CODES.SYSTEM_ACCOUNT_CHANGED,
@@ -302,6 +315,7 @@ export function resetForAccountChange(): void {
         // mismatch and recursively enter this teardown while patcher/stores were still live.
         sessionOwnerUserId = null;
         taskControls.clearPaused();
+        taskControls.clearExcluded();
         dashboard.clear();
 
         if (RUNTIME.running || activeRuntime || patcher || stores) stopOrion();
@@ -341,13 +355,50 @@ export function getLastRunOutcome(): string | null {
     return lastRunOutcome;
 }
 
+/** Optional companion policy, scoped to the currently confirmed Discord account.
+ * A synchronous true acknowledges a complete replacement, not a queued request. */
+export function setExcludedQuests(accountId: string, questIds: readonly string[], ownsPluginLifecycle: () => boolean = () => true): boolean {
+    if (!ownsPluginLifecycle() || replacingExclusions || accountResetInProgress || !accountId || getCurrentUserId() !== accountId) return false;
+    replacingExclusions = true;
+    try {
+        if (reconcileSessionAccount() !== accountId || getCurrentUserId() !== accountId) return false;
+        const ownsPolicy = () => ownsPluginLifecycle() && !accountResetInProgress
+            && getCurrentUserId() === accountId && sessionOwnerUserId === accountId;
+        const result = taskControls.replaceExcluded(questIds, logTaskCleanupError, ownsPolicy);
+        if (result === null || !ownsPolicy()) return false;
+        if (result === "changed") {
+            // Exclusion is not a manual pause. Retire only nonterminal work rows, retaining
+            // an existing PAUSED row so Unignore never erases the user's pause intent.
+            for (const [id, entry] of dashboard) {
+                if (taskControls.isExcluded(id) && (entry.status === "QUEUE" || entry.status === "RUNNING" || entry.status === "PENDING")) {
+                    dashboard.delete(id);
+                }
+            }
+            emitDashboard();
+        }
+        return ownsPolicy();
+    } finally {
+        replacingExclusions = false;
+    }
+}
+
+/** Plugin disable ends the companion policy lifetime; engine Stop alone does not. */
+export function clearExcludedQuests(): void {
+    taskControls.clearExcluded();
+}
+
+export function isQuestExcluded(questId: string): boolean {
+    return reconcileSessionAccount() !== null && taskControls.isExcluded(questId);
+}
+
 export function isQuestPaused(questId: string): boolean {
     reconcileSessionAccount();
     return taskControls.isPaused(questId);
 }
 
 export function pauseQuest(questId: string): QuestPauseResult {
-    if (!reconcileSessionAccount()) return { changed: false, cleanupFailures: 0 };
+    const account = reconcileSessionAccount();
+    if (!account) return { changed: false, cleanupFailures: 0 };
 
     const entry = dashboard.get(questId);
     if (!entry || (entry.status !== "RUNNING" && entry.status !== "QUEUE")) {
@@ -356,6 +407,13 @@ export function pauseQuest(questId: string): QuestPauseResult {
 
     const result = taskControls.pause(questId, error => logTaskCleanupError(questId, error));
     if (!result) return { changed: false, cleanupFailures: 0 };
+
+    // Abort and cleanup run synchronously. A newer Resume or account reset can
+    // supersede this operation before it is allowed to publish its dashboard row.
+    if (sessionOwnerUserId !== account || isConfirmedDifferentAccount(getCurrentUserId(), account)
+        || !taskControls.isPaused(questId)) {
+        return { changed: false, cleanupFailures: result.failed };
+    }
 
     dashboard.set(questId, {
         ...entry,
@@ -393,7 +451,7 @@ export function resumeQuest(questId: string): boolean {
     // Pause until the quest had already become RUNNING again. A QUEUE row with no TaskControl is
     // intentionally interpreted below as "eligible for the next cycle".
     const entry = dashboard.get(questId);
-    if (entry?.status === "PAUSED") {
+    if (entry?.status === "PAUSED" || (entry?.status === "RUNNING" && !taskControls.get(questId)?.active)) {
         dashboard.set(questId, {
             ...entry,
             status: "QUEUE",
@@ -833,7 +891,7 @@ async function mainLoop(
                 if (!isRunActive(runId, runRuntime)) break;
 
                 try {
-                    if (taskControls.isPaused(q.id)) continue;
+                    if (taskControls.isPaused(q.id) || taskControls.isExcluded(q.id)) continue;
                     if (taskControls.get(q.id)) continue;
 
                     const cfg = selectQuestTaskConfig(q.config);
@@ -1041,7 +1099,17 @@ async function mainLoop(
                             });
 
                             const settling = work.finally(() => {
+                                const owned = taskControls.get(q.id) === control;
+                                const row = dashboard.get(q.id);
                                 taskControls.release(q.id, control.generation, error => logTaskCleanupError(q.id, error));
+                                // A handler may return early when its account/lifecycle guard fails.
+                                // A settled generation cannot own a RUNNING row, even if the account
+                                // has returned to the original identity by the time it settles.
+                                // Never retire a newer row, a manual pause, or a terminal result.
+                                if (owned && isRunActive(runId, runRuntime) && !taskControls.get(q.id)
+                                    && row?.status === "RUNNING" && dashboard.get(q.id) === row) {
+                                    removeEntry(q.id);
+                                }
                                 schedulerMetadata.notify();
                             });
                             await Promise.race([settling, control.cancelled]);
@@ -1104,6 +1172,10 @@ async function mainLoop(
 }
 
 export async function startOrion(): Promise<void> {
+    if (stoppingRun || accountResetInProgress) {
+        logger.warn("Ignoring start() during engine teardown; try again after it settles");
+        return;
+    }
     if (RUNTIME.running) {
         logger.warn("Already running, ignoring start()");
         return;
@@ -1117,6 +1189,9 @@ export async function startOrion(): Promise<void> {
     lastRunOutcome = null;
 
     const startingUserId = reconcileSessionAccount();
+    // Reconciliation can synchronously publish dashboard state. Never replace a
+    // run started by another observer while that call was on the stack.
+    if (RUNTIME.running || stoppingRun || accountResetInProgress) return;
     if (!startingUserId) {
         logger.error("Cannot start OrionQuests: current Discord user is unavailable.");
         lastRunOutcome = "Discord did not report a logged-in user, so the engine could not start.";
@@ -1252,6 +1327,7 @@ export async function startOrion(): Promise<void> {
 }
 
 export function stopOrion(): void {
+    if (stoppingRun) return;
     const runRuntime = activeRuntime;
     if (!RUNTIME.running && !patcher && !stores && !runRuntime) return;
 
@@ -1261,7 +1337,9 @@ export function stopOrion(): void {
     if (dashboardDispatchDepth > 0) {
         if (!stopQueued) {
             stopQueued = true;
+            const requestedRunId = activeRunId;
             queueMicrotask(() => {
+                if (activeRunId !== requestedRunId || activeRuntime !== runRuntime || !stopQueued) return;
                 stopQueued = false;
                 stopOrion();
             });
@@ -1269,59 +1347,65 @@ export function stopOrion(): void {
         return;
     }
     stopQueued = false;
+    stoppingRun = true;
 
-    activeRunId = 0;
-    activeRuntime = null;
-    RUNTIME.running = false;
-    if (runRuntime) runRuntime.running = false;
-    schedulerMetadata.clear();
+    try {
+        activeRunId = 0;
+        activeRuntime = null;
+        RUNTIME.running = false;
+        if (runRuntime) runRuntime.running = false;
+        schedulerMetadata.clear();
 
-    let failed = 0;
-    taskControls.cancelAll(error => {
-        failed++;
-        logger.error("[System] Task cleanup threw:", error);
-    });
+        let failed = 0;
+        taskControls.cancelAll(error => {
+            failed++;
+            logger.error("[System] Task cleanup threw:", error);
+        });
 
-    // Task-scoped cleanup lives only in TaskControlRegistry. This set is reserved for genuinely
-    // run-scoped/fallback cleanup, avoiding double ownership and double execution on Stop.
-    const cleanups = runRuntime?.cleanups ?? RUNTIME.cleanups;
-    for (const cleanup of Array.from(cleanups)) {
-        try { cleanup(); }
-        catch (e: any) { failed++; logger.error("Cleanup function threw:", e); }
-    }
-    cleanups.clear();
-    RUNTIME.cleanups = new Set<() => void>();
-    RUNTIME.skipped = new Set<string>();
-    RUNTIME.outcomes = new Map();
-
-    SettingsStore.removeChangeListener(hideActivityPath(), onHideActivityChanged);
-
-    for (const [id, e] of dashboard) {
-        if (e.status === "RUNNING" || e.status === "QUEUE" || e.status === "PENDING") {
-            dashboard.set(id, { ...e, status: "STOPPED", actionRequired: null });
+        // Task-scoped cleanup lives only in TaskControlRegistry. This set is reserved for genuinely
+        // run-scoped/fallback cleanup, avoiding double ownership and double execution on Stop.
+        const cleanups = runRuntime?.cleanups ?? RUNTIME.cleanups;
+        for (const cleanup of Array.from(cleanups)) {
+            try { cleanup(); }
+            catch (e: any) { failed++; logger.error("Cleanup function threw:", e); }
         }
+        cleanups.clear();
+        RUNTIME.cleanups = new Set<() => void>();
+        RUNTIME.skipped = new Set<string>();
+        RUNTIME.outcomes = new Map();
+
+        try { SettingsStore.removeChangeListener(hideActivityPath(), onHideActivityChanged); }
+        catch (e) { failed++; logger.error("Settings listener cleanup threw:", e); }
+
+        for (const [id, e] of dashboard) {
+            if (e.status === "RUNNING" || e.status === "QUEUE" || e.status === "PENDING") {
+                dashboard.set(id, { ...e, status: "STOPPED", actionRequired: null });
+            }
+        }
+
+        setAchievementBypassHook(null);
+        setOrbQuestsOnlyHook(null);
+
+        try { patcher?.clean(); }
+        catch (e: any) {
+            failed++;
+            logger.error("Patcher cleanup threw:", e);
+        }
+        patcher = null;
+        stores = null;
+
+        const stopMessage = failed > 0 ? `${failed} cleanup(s) threw, see errors above.` : "All cleanups flushed cleanly.";
+        logger.info(`Stopped. ${stopMessage}`);
+        emitCompanionEvent({
+            code: COMPANION_EVENT_CODES.ENGINE_STOPPED,
+            category: "system",
+            level: failed > 0 ? "warning" : "info",
+            message: `Orion engine stopped. ${stopMessage}`,
+            ...(lastRunOutcome ? { reason: lastRunOutcome } : {}),
+        });
+    } finally {
+        stoppingRun = false;
     }
-
-    setAchievementBypassHook(null);
-    setOrbQuestsOnlyHook(null);
-
-    try { patcher?.clean(); }
-    catch (e: any) {
-        failed++;
-        logger.error("Patcher cleanup threw:", e);
-    }
-    patcher = null;
-    stores = null;
-
-    const stopMessage = failed > 0 ? `${failed} cleanup(s) threw, see errors above.` : "All cleanups flushed cleanly.";
-    logger.info(`Stopped. ${stopMessage}`);
-    emitCompanionEvent({
-        code: COMPANION_EVENT_CODES.ENGINE_STOPPED,
-        category: "system",
-        level: failed > 0 ? "warning" : "info",
-        message: `Orion engine stopped. ${stopMessage}`,
-        ...(lastRunOutcome ? { reason: lastRunOutcome } : {}),
-    });
     // Notify control-state consumers only after all old run-owned globals/resources are gone. A
     // subscriber may synchronously start a new run from this callback without the old stop path
     // subsequently cleaning or nulling the new run's state.

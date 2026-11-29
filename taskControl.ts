@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Per-quest task lifetime tracking. A TaskControl belongs to exactly one
+ * scheduler generation and never becomes active again after cancellation.
+ */
+
 export type Cleanup = () => void;
 
 export interface CleanupResult {
@@ -88,8 +93,13 @@ export class TaskControlRegistry {
     private nextGeneration = 0;
     private readonly controls = new Map<string, TaskControl>();
     private readonly paused = new Set<string>();
+    // A synchronous abort listener/cleanup can re-enter release. The old generation still
+    // owns its reservation until the entire cancellation or retirement stack has unwound.
+    private readonly retiring = new Set<TaskControl>();
+    private excluded = new Set<string>();
 
     create(questId: string): TaskControl {
+        if (this.isExcluded(questId)) throw new Error(`Quest ${questId} is excluded`);
         // Even an inactive control can still own an in-flight direct request or compensating
         // cleanup. A replacement generation is not safe until release() proves that old work
         // has actually settled.
@@ -108,19 +118,60 @@ export class TaskControlRegistry {
 
     markStarted(questId: string, generation: number): boolean {
         const control = this.controls.get(questId);
-        if (!control || control.generation !== generation || !control.active) return false;
+        if (!control || control.generation !== generation || !control.active || control.started || this.isExcluded(questId)) return false;
         control.started = true;
         return true;
     }
 
     isActive(questId: string, generation: number): boolean {
         const current = this.controls.get(questId);
-        return current?.generation === generation && current.active;
+        return current?.generation === generation && current.active && !this.isExcluded(questId);
     }
 
     signalFor(questId: string, generation: number): AbortSignal | null {
         const current = this.controls.get(questId);
         return current?.generation === generation ? current.controller.signal : null;
+    }
+
+    isExcluded(questId: string): boolean {
+        return this.excluded.has(questId);
+    }
+
+    /** Replace the entire exclusion policy before cancelling any work. Unlike Pause, exclusion
+     * never modifies manual pause intent. Invalid input must not partially replace the policy. */
+    replaceExcluded(
+        ids: readonly string[],
+        onCleanupError?: (questId: string, error: unknown) => void,
+        canApply: () => boolean = () => true,
+    ): "changed" | "unchanged" | null {
+        if (!Array.isArray(ids)) return null;
+        const next = new Set<string>();
+        try {
+            for (const id of ids) {
+                if (typeof id !== "string" || !id || id.trim() !== id) return null;
+                next.add(id);
+            }
+        } catch {
+            return null;
+        }
+        // Reading a caller-owned array can invoke a getter or otherwise re-enter the host.
+        // Recheck account/lifecycle ownership after validation and before replacing anything.
+        if (!canApply()) return null;
+        if (next.size === this.excluded.size && [...next].every(id => this.excluded.has(id))) return "unchanged";
+        this.excluded = next;
+        for (const id of next) {
+            if (this.excluded !== next) break;
+            const control = this.controls.get(id);
+            if (!control?.active) continue;
+            this.cancelControl(control, error => onCleanupError?.(id, error));
+            // Started work owns its generation until settlement, even after exclusion is removed.
+            if (!control.started && this.controls.get(id) === control) this.controls.delete(id);
+        }
+        return this.excluded === next ? "changed" : null;
+    }
+
+    clearExcluded(): void {
+        this.excluded = new Set<string>();
     }
 
     isPaused(questId: string): boolean {
@@ -187,7 +238,7 @@ export class TaskControlRegistry {
     }
 
     resume(questId: string): boolean {
-        return this.paused.delete(questId);
+        return !this.isExcluded(questId) && this.paused.delete(questId);
     }
 
     pauseAll(
@@ -211,8 +262,8 @@ export class TaskControlRegistry {
     }
 
     resumeAll(): number {
-        const count = this.paused.size;
-        this.paused.clear();
+        let count = 0;
+        for (const id of this.pausedIds()) if (this.resume(id)) count++;
         return count;
     }
 
@@ -235,7 +286,7 @@ export class TaskControlRegistry {
 
             // A never-started queue entry has no continuation that can settle later. Started
             // controls are deliberately retained and release() is their only retirement path.
-            if (!control.started && this.controls.get(questId) === control) {
+            if (!control.started && !this.retiring.has(control) && this.controls.get(questId) === control) {
                 this.controls.delete(questId);
             }
         }
@@ -254,12 +305,17 @@ export class TaskControlRegistry {
         onCleanupError?: (error: unknown) => void,
     ): CleanupResult {
         const control = this.controls.get(questId);
-        if (!control || control.generation !== generation) return { ran: 0, failed: 0 };
+        if (!control || control.generation !== generation || this.retiring.has(control)) return { ran: 0, failed: 0 };
 
-        control.retire();
-        const result = this.runCleanups(control, onCleanupError);
-        this.controls.delete(questId);
-        return result;
+        this.retiring.add(control);
+        try {
+            control.retire();
+            const result = this.runCleanups(control, onCleanupError);
+            if (this.controls.get(questId) === control) this.controls.delete(questId);
+            return result;
+        } finally {
+            this.retiring.delete(control);
+        }
     }
 
     prunePaused(validQuestIds: Set<string>): string[] {
@@ -273,14 +329,22 @@ export class TaskControlRegistry {
     }
 
     private cancelControl(control: TaskControl, onCleanupError?: (error: unknown) => void): CleanupResult {
-        control.cancel();
-        return this.runCleanups(control, onCleanupError);
+        if (this.retiring.has(control)) return { ran: 0, failed: 0 };
+        this.retiring.add(control);
+        try {
+            control.cancel();
+            return this.runCleanups(control, onCleanupError);
+        } finally {
+            this.retiring.delete(control);
+        }
     }
 
     private runCleanups(control: TaskControl, onCleanupError?: (error: unknown) => void): CleanupResult {
         let ran = 0;
         let failed = 0;
-        for (const cleanup of Array.from(control.cleanups)) {
+        const cleanups = Array.from(control.cleanups);
+        control.cleanups.clear();
+        for (const cleanup of cleanups) {
             ran++;
             try {
                 cleanup();
@@ -289,7 +353,6 @@ export class TaskControlRegistry {
                 onCleanupError?.(error);
             }
         }
-        control.cleanups.clear();
         return { ran, failed };
     }
 }

@@ -4,18 +4,25 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Plugin entry. Registers metadata, lifecycle, Flux enrollment wake-up,
+ * and the /orion slash command (start | stop | status | pause | resume).
+ */
+
 import { ApplicationCommandInputType, ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
 import definePlugin from "@utils/types";
 
-import { type CompanionEventListener, subscribeCompanionEvents } from "./companionEvents";
+import { type CompanionEventListener,subscribeCompanionEvents } from "./companionEvents";
 import { setWatchForEnrollmentsHook } from "./hooks";
 import {
     canUseMoreQuestOrbs,
+    clearExcludedQuests,
     getCurrentUserId,
     getLastRunOutcome,
     getQuestStore,
     getUserStore,
     isEngineRunning,
+    isQuestExcluded,
     pauseAllQuests,
     pauseQuest,
     readDashboard,
@@ -24,13 +31,14 @@ import {
     resetForAccountChange,
     resumeAllQuests,
     resumeQuest,
+    setExcludedQuests as replaceQuestExclusions,
     startOrion,
     stopOrion,
     subscribeDashboard,
     subscribeSchedulerState as subscribeOrionSchedulerState,
 } from "./orion";
 import { repairSuppressedPresence } from "./patcher";
-import { formatOrbBalance, formatOrbReward, type OrbReward, questOrbReward, totalOrbReward } from "./questRewards";
+import { formatOrbBalance, formatOrbReward, type OrbReward,questOrbReward, totalOrbReward } from "./questRewards";
 import { resolveQuestTarget } from "./questTarget";
 import type { SchedulerSnapshot } from "./schedulerMetadata";
 import { settings } from "./settings";
@@ -391,12 +399,13 @@ function ensurePause(rawTarget?: string): string {
 function ensureResume(rawTarget?: string): string {
     if (!rawTarget?.trim()) {
         const changed = resumeAllQuests();
-        return changed > 0 ? `Resumed ${changed} quest(s); they are eligible again on the next cycle.` : "No paused quests to resume.";
+        return changed > 0 ? `Resumed ${changed} quest(s); they are eligible again on the next cycle.` : "No eligible paused quests to resume.";
     }
 
     const target = resolveCommandQuest(rawTarget, "resume");
     if (typeof target === "string") return target;
 
+    if (isQuestExcluded(target.id)) return `"${target.name}" is excluded; remove the exclusion before resuming.`;
     return resumeQuest(target.id)
         ? `Resumed "${target.name}"; it is eligible again on the next cycle.`
         : `"${target.name}" is no longer paused.`;
@@ -450,6 +459,7 @@ async function controlQuestById(questId: string, action: "pause" | "resume"): Pr
         return `Paused "${name}".${warning}`;
     }
 
+    if (isQuestExcluded(id)) return `"${name}" is excluded; remove the exclusion before resuming.`;
     return resumeQuest(id)
         ? `Resumed "${name}"; it is eligible again on the next cycle.`
         : `"${name}" is no longer paused.`;
@@ -510,6 +520,13 @@ export default definePlugin({
 
     subscribeSchedulerState(listener: () => void): () => void {
         return subscribeOrionSchedulerState(listener);
+    },
+
+    // Optional, synchronous companion policy. No companion is needed to use Orion.
+    setExcludedQuests(accountId: string, questIds: readonly string[]): boolean {
+        const generation = pluginLifecycleGeneration;
+        const ownsLifecycle = () => pluginActive && generation === pluginLifecycleGeneration;
+        return ownsLifecycle() && replaceQuestExclusions(accountId, questIds, ownsLifecycle);
     },
 
     async controlEngine(action: "start" | "stop"): Promise<string> {
@@ -598,5 +615,6 @@ export default definePlugin({
         disarmAccountWatcher();
         try { ensureStop(); }
         catch (e) { console.error("[OrionQuests] Failed to stop cleanly:", e); }
+        finally { clearExcludedQuests(); }
     },
 });

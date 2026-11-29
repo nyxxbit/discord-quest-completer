@@ -4,6 +4,23 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Monkey-patches Discord's RunningGameStore so the client believes a
+ * game process is running. Mirrors the Patcher module in ./index.js.
+ *
+ * The fake game appears in `getRunningGames()` and the RPC dispatch
+ * makes it show as "Playing X" in the friends list (unless suppressed
+ * via the hideActivity setting).
+ *
+ * hideActivity note: skipping our own LOCAL_ACTIVITY_UPDATE dispatch is
+ * NOT enough to hide the status. Discord derives the "Playing X" presence
+ * from the store itself: LocalActivityStore/ActivityTrackingStore read
+ * getVisibleRunningGames()/getVisibleGame(), which we patch below for
+ * quest eligibility (issue #43). So the only way to stay invisible while
+ * keeping the spoof is to turn off Discord's own status.showCurrentGame
+ * for the duration and restore it on cleanup.
+ */
+
 import * as DataStore from "@api/DataStore";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { Logger } from "@utils/Logger";

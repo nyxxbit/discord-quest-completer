@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Pure helpers for the Orb payout Discord attaches to a quest's rewardsConfig.
+ */
+
 export interface OrbReward {
     /** orbQuantity, summed over every reward entry that carries one. */
     orbs: number;

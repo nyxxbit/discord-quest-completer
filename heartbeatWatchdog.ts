@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * When to give up on a GAME/STREAM quest Discord is supposed to be beating for.
+ */
+
 /** Why a task stopped waiting: one console line, and a short reason for the dashboard row. */
 export interface WatchdogVerdict {
     message: string;
