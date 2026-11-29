@@ -1,7 +1,7 @@
 /*
- * OrionQuests per-quest lifecycle regression tests.
- * Run from a Vencord checkout:
- * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/taskControl.test.ts
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
  */
 
 import assert from "node:assert/strict";

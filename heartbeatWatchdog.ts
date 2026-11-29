@@ -1,9 +1,7 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
- * When to give up on a GAME/STREAM quest Discord is supposed to be beating for.
  */
 
 /** Why a task stopped waiting: one console line, and a short reason for the dashboard row. */

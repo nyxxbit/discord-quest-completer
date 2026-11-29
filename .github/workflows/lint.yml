@@ -2,7 +2,7 @@ name: Lint & Syntax
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
     paths:
       - "index.js"
       - "eslint.config.mjs"
