@@ -29,13 +29,14 @@ for (const seed of [1, 7, 19, 42, 93, 123, 256, 1024, 65535, 99991, 0x12345678, 
         const h = createOrionHarness(quests);
         const finished = new Set<(typeof h.starts)[number]>();
 
+        const excluded = new Set<string>();
         const trace: string[] = [];
         try {
             await h.start();
             for (let step = 0; step < 96; step++) {
                 const q = quests[pick(quests.length)];
                 const workers = h.starts.filter(w => !finished.has(w));
-                const action = pick(10);
+                const action = pick(11);
                 trace.push(`${step}:${action}:${q.id}`);
                 switch (action) {
                     case 0:
@@ -77,6 +78,11 @@ for (const seed of [1, 7, 19, 42, 93, 123, 256, 1024, 65535, 99991, 0x12345678, 
                         h.state.account = "A";
                         break;
 
+                    case 10:
+                        if (excluded.has(q.id)) excluded.delete(q.id);
+                        else excluded.add(q.id);
+                        assert.equal(h.engine.setExcludedQuests("A", [...excluded]), true);
+                        break;
                 }
                 await flush();
                 for (let n = 0, count = 1 + pick(3); n < count; n++) await h.advance();
@@ -97,6 +103,10 @@ for (const seed of [1, 7, 19, 42, 93, 123, 256, 1024, 65535, 99991, 0x12345678, 
                     assert.equal(actual.length, facts.running, "scheduler facts differ from active mocked workers");
                 }
 
+                for (const id of excluded) {
+                    assert.equal(h.engine.isQuestExcluded(id), true);
+                    assert.ok(!active.some(w => w.id === id), "excluded generation remains active: " + id);
+                }
                 assert.deepEqual(h.requests, [], "stress must not issue network requests");
             }
         } catch (error) {
