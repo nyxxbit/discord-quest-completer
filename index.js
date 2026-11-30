@@ -1720,7 +1720,7 @@
             // wake up afterwards and patch the store for a run that had already torn down.
             if (!RUNTIME.running) return;
 
-            return new Promise(resolve => {
+            return new Promise((resolve, reject) => {
                 const pid = rnd(2500, 12500) * 4;
                 const game = {
                     id: gameData.id, name: gameData.name, icon: gameData.icon,
@@ -1731,7 +1731,7 @@
                     hidden: false, isLauncher: false
                 };
 
-                let cleanupHook;
+                let cleanupHook = () => {};
                 let cleaned = false;
                 let spoofReleased = false;
                 let safetyTimer;
@@ -1740,35 +1740,12 @@
                 let failedBeats = 0; // failures over the whole task, for the message
                 let consecutiveFailures = 0; // reset by any successful beat, this one gives up
                 let lastFailure = null;
-
-                if (type === "STREAM") {
-                    if (Mods.StreamStore) {
-                        // Capture the untouched method once and refcount the spoof. Stashing it
-                        // per-task meant a second concurrent STREAM task stashed the first task's
-                        // spoof and later "restored" that, leaving the store patched for good.
-                        if (Tasks._streamSpoofs === 0) Tasks._streamReal = Mods.StreamStore.getStreamerActiveStreamMetadata;
-                        Tasks._streamSpoofs++;
-                        Mods.StreamStore.getStreamerActiveStreamMetadata = () => ({ id: gameData.id, pid, sourceName: gameData.name });
-                    }
-                    // restore unconditionally when the store exists. Assigning back an
-                    // undefined original is the correct revert. Guarding on it being truthy
-                    // would leave our fake installed when the method was undefined at patch time.
-                    cleanupHook = () => {
-                        if (Mods.StreamStore && Tasks._streamSpoofs > 0 && --Tasks._streamSpoofs === 0) {
-                            Mods.StreamStore.getStreamerActiveStreamMetadata = Tasks._streamReal;
-                        }
-                    };
-                } else {
-                    Patcher.add(game);
-                    cleanupHook = () => Patcher.remove(game);
-                }
-
-                // Seed from progress the server already holds. Painting 0 here made a resumed
-                // quest look like it had restarted from scratch until the next heartbeat
-                // (~30s later) corrected it.
-                const seeded = Tasks.readProgress(s, key);
-                Logger.updateTask(q.id, { name: t.name, type, cur: seeded, max: t.target, status: "RUNNING" });
-                Logger.log(`[Task] Started ${type}: ${gameData.name}`, "info");
+                let completionPending = false;
+                const subscriptions = new Map();
+                const unsubscribe = (event, handler) => {
+                    try { Mods.Dispatcher?.unsubscribe(event, handler); }
+                    catch (e) { Logger.log(`[Dispatcher] Unsubscribe failed: ${e.message}`, "debug"); }
+                };
 
                 // Stopping the watching and releasing the fake process used to be one step. They
                 // are separate because a finished quest holds the process a little longer than it
@@ -1781,12 +1758,9 @@
                     clearTimeout(safetyTimer);
                     safetyTimer = undefined;
                     clearTimeout(watchdogTimer);
-                    try { Mods.Dispatcher?.unsubscribe(CONST.EVT.HEARTBEAT, check); } catch (e) {
-                        Logger.log(`[Dispatcher] Unsubscribe failed: ${e.message}`, "debug");
-                    }
-                    try { Mods.Dispatcher?.unsubscribe(CONST.EVT.HEARTBEAT_FAIL, onFail); } catch (e) {
-                        Logger.log(`[Dispatcher] Unsubscribe failed: ${e.message}`, "debug");
-                    }
+                    const acquired = [...subscriptions];
+                    subscriptions.clear();
+                    for (const [event, handler] of acquired) unsubscribe(event, handler);
                 };
 
                 const releaseSpoof = () => {
@@ -1818,13 +1792,10 @@
                 // resolved this promise, so registering it bare left the task pending forever.
                 // Separate from finish() so the completion path can still await onComplete
                 // (auto-claim) before resolving.
-                const abort = () => { finish(); resolve(); };
-
-                safetyTimer = setTimeout(() => {
-                    if (RUNTIME.running) Tasks.failTask(q, t, "Timeout exceeded (25m)");
+                const abort = () => {
                     finish();
-                    resolve();
-                }, SYS.MAX_TIME);
+                    if (!completionPending) resolve();
+                };
 
                 // Discord drives these quests: it sends /quests/{id}/heartbeat itself while it
                 // believes the game runs, and we only read the replies. If it never accepts the
@@ -1854,10 +1825,9 @@
                         resolve();
                     }, SYS.HEARTBEAT_GRACE);
                 };
-                armWatchdog();
-
                 const check = d => {
-                    if (!RUNTIME.running) { finish(); resolve(); return; }
+                    if (cleaned) return;
+                    if (!RUNTIME.running) { abort(); return; }
                     if (d?.questId !== q.id) return;
 
                     beats++;
@@ -1870,11 +1840,24 @@
                         serverCur: prog, serverAt: Date.now()
                     });
 
+                    if (cleaned) return;
+                    if (!RUNTIME.running) { abort(); return; }
                     if (prog >= t.target) {
                         stopWatching();
-                        Promise.resolve(Tasks.finish(q, t))
-                            .then(linger)
-                            .finally(() => { releaseSpoof(); resolve(); });
+                        if (!RUNTIME.running) { abort(); return; }
+                        completionPending = true;
+                        void (async () => {
+                            try {
+                                await Tasks.finish(q, t);
+                                if (RUNTIME.running && !spoofReleased) await linger();
+                                resolve();
+                            } catch (error) {
+                                reject(error);
+                            } finally {
+                                completionPending = false;
+                                releaseSpoof();
+                            }
+                        })();
                     }
                 };
 
@@ -1887,7 +1870,8 @@
                 // deadline, because "not accepting the injected process" is the issue #43 answer
                 // and is worth a beat and a half rather than five minutes of retries.
                 const onFail = d => {
-                    if (!RUNTIME.running) { finish(); resolve(); return; }
+                    if (cleaned) return;
+                    if (!RUNTIME.running) { abort(); return; }
                     if (d?.questId !== q.id) return;
 
                     failedBeats++;
@@ -1906,9 +1890,57 @@
                     if (beats > 0) armWatchdog();
                 };
 
-                Mods.Dispatcher?.subscribe(CONST.EVT.HEARTBEAT, check);
-                Mods.Dispatcher?.subscribe(CONST.EVT.HEARTBEAT_FAIL, onFail);
-                RUNTIME.cleanups.add(abort);
+                const subscribe = (event, handler) => {
+                    if (cleaned || !RUNTIME.running) return;
+                    subscriptions.set(event, handler);
+                    try { Mods.Dispatcher?.subscribe(event, handler); }
+                    finally { if (cleaned) unsubscribe(event, handler); }
+                };
+                try {
+                    if (type === "STREAM") {
+                        if (Mods.StreamStore) {
+                            // Capture the untouched method once and refcount the spoof. Stashing it
+                            // per-task meant a second concurrent STREAM task stashed the first task's
+                            // spoof and later "restored" that, leaving the store patched for good.
+                            if (Tasks._streamSpoofs === 0) Tasks._streamReal = Mods.StreamStore.getStreamerActiveStreamMetadata;
+                            Tasks._streamSpoofs++;
+                        }
+                        // restore unconditionally when the store exists. Assigning back an
+                        // undefined original is the correct revert. Guarding on it being truthy
+                        // would leave our fake installed when the method was undefined at patch time.
+                        cleanupHook = () => {
+                            if (Mods.StreamStore && Tasks._streamSpoofs > 0 && --Tasks._streamSpoofs === 0) {
+                                Mods.StreamStore.getStreamerActiveStreamMetadata = Tasks._streamReal;
+                            }
+                        };
+                        if (Mods.StreamStore) Mods.StreamStore.getStreamerActiveStreamMetadata = () => ({ id: gameData.id, pid, sourceName: gameData.name });
+                    } else {
+                        cleanupHook = () => Patcher.remove(game);
+                        Patcher.add(game);
+                    }
+                    if (!RUNTIME.running) { abort(); return; }
+                    RUNTIME.cleanups.add(abort);
+
+                    // Seed from progress the server already holds. Painting 0 here made a resumed
+                    // quest look like it had restarted from scratch until the next heartbeat
+                    // (~30s later) corrected it.
+                    const seeded = Tasks.readProgress(s, key);
+                    Logger.updateTask(q.id, { name: t.name, type, cur: seeded, max: t.target, status: "RUNNING" });
+                    Logger.log(`[Task] Started ${type}: ${gameData.name}`, "info");
+                    if (cleaned || !RUNTIME.running) { abort(); return; }
+                    safetyTimer = setTimeout(() => {
+                        if (RUNTIME.running) Tasks.failTask(q, t, "Timeout exceeded (25m)");
+                        finish();
+                        resolve();
+                    }, SYS.MAX_TIME);
+                    armWatchdog();
+                    subscribe(CONST.EVT.HEARTBEAT, check);
+                    subscribe(CONST.EVT.HEARTBEAT_FAIL, onFail);
+                    if (!RUNTIME.running) abort();
+                } catch (error) {
+                    finish();
+                    reject(error);
+                }
             });
         },
 
@@ -2661,26 +2693,79 @@
 
     /* ── main loop ─────────────────────────────────────────────── */
 
-    // run async tasks concurrently up to a specified limit
-    async function runConcurrent(tasks, limit) {
+    // Run-owned lane; keep in parity with schedulerLane.ts.
+    const createSchedulerLane = ({ getLimit, isRunning, stagger, onError, onBegin = () => {}, onEnd = () => {} }) => {
+        let pending = [];
         const executing = new Set();
+        let pumping = false;
+        let closed = false;
+        let limit = 1;
+        let laneActive = false;
 
-        for (const task of tasks) {
-            if (!RUNTIME.running) break;
+        function endLane() {
+            if (!laneActive) return;
+            laneActive = false;
+            onEnd();
+        }
 
-            const p = task().finally(() => executing.delete(p));
-            executing.add(p);
+        function close() {
+            if (closed) return;
+            closed = true;
+            pending = [];
+            endLane();
+        }
 
-            await sleep(rnd(1500, 4000)); // stagger initialization to avoid API bursts
+        function busy() {
+            return !closed && (pumping || pending.length > 0 || executing.size > 0);
+        }
 
-            if (executing.size >= limit) {
-                await Promise.race(executing);
+        function kick() {
+            if (closed || !isRunning()) { close(); return; }
+            if (pumping) return;
+            // A paused or cancelled queued generation may have been replaced since submission.
+            pending = pending.filter(task => task.isActive());
+            if (!pending.length || executing.size >= limit) {
+                if (!busy()) endLane();
+                return;
+            }
+            pumping = true;
+            void pump().catch(onError).finally(() => {
+                pumping = false;
+                kick();
+            });
+        }
+
+        async function pump() {
+            while (!closed && isRunning() && pending.length && executing.size < limit) {
+                const task = pending.shift();
+                if (!task || !task.isActive()) continue;
+                // Reserve a slot before invoking user code. Recheck liveness across the microtask.
+                const work = Promise.resolve().then(() => {
+                    if (!closed && isRunning() && task.isActive()) return task.run();
+                }).catch(onError).finally(() => {
+                    executing.delete(work);
+                    kick();
+                });
+                executing.add(work);
+                // Preserve the existing startup stagger, including across separate submissions.
+                await stagger();
             }
         }
 
-        // use allSettled to prevent a single rejection from crashing the batch
-        return Promise.allSettled(executing);
-    }
+        function submit(tasks) {
+            if (closed || !isRunning()) { close(); return; }
+            for (const task of tasks) if (task.isActive()) pending.push(task);
+            if (pending.length && !laneActive) {
+                const configured = getLimit();
+                limit = Number.isFinite(configured) ? Math.max(1, Math.floor(configured)) : 1;
+                laneActive = true;
+                onBegin(limit);
+            }
+            kick();
+        }
+
+        return { submit, busy, close };
+    };
 
     async function main() {
         Logger.init();
@@ -2736,12 +2821,23 @@
             return Logger.shutdown();
         }
 
+        const reserved = new Set();
+        const laneOptions = {
+            isRunning: () => RUNTIME.running,
+            stagger: () => sleep(rnd(1500, 4000)),
+            onError: error => Logger.log(`[Task] Worker rejected unexpectedly: ${error?.message ?? error}`, "err")
+        };
+        const lanes = {
+            game: createSchedulerLane({ ...laneOptions, getLimit: () => 1 }),
+            video: createSchedulerLane({ ...laneOptions, getLimit: () => 2 })
+        };
+        const lanesBusy = () => lanes.game.busy() || lanes.video.busy();
+        RUNTIME.cleanups.add(() => { lanes.game.close(); lanes.video.close(); reserved.clear(); });
+
         let loopCount = 1;
 
         while (RUNTIME.running) {
             try {
-                Logger.log(`[Cycle] Starting loop #${loopCount}...`, "info");
-
                 // Discord tells the client when the account may not enroll in anything, and
                 // the quest list carries the timestamp. Checked every cycle rather than once
                 // at start, because the block can land mid-run, and running past it means
@@ -2750,13 +2846,15 @@
                 if (suspendedUntil) {
                     const when = suspendedUntil.getTime() === 0 ? "for now" : `until ${suspendedUntil.toLocaleString()}`;
                     Logger.log(`[System] Discord has suspended quest access on this account ${when}. Its own client refuses to start a quest in this state, so Orion stops too.`, "err");
-                    break;
+                    Logger.shutdown();
+                    return;
                 }
 
                 const blockedUntil = enrollmentBlockedUntil();
                 if (blockedUntil) {
                     Logger.log(`[System] Discord has blocked quest enrollment on this account until ${blockedUntil.toLocaleString()}. Stopping instead of retrying.`, "err");
-                    break;
+                    Logger.shutdown();
+                    return;
                 }
 
                 quests = getQuests();
@@ -2771,6 +2869,7 @@
                 );
 
                 if (!active.length) {
+                    if (lanesBusy()) { await sleep(rnd(2500, 4500)); continue; }
                     // Saying "all completed" here is how a quest this client skipped, or one that
                     // died in a handler, used to read as a finished one. The counts come from what
                     // the run recorded as it went, not from which quests gained completedAt while
@@ -2787,8 +2886,10 @@
                 // bypassed. Mirrors summarizeSharedGameQuests in the plugin's questConfig.ts.
                 const scheduledInfo = [];
 
-                active.forEach(q => {
+                active.forEach(initialQuest => {
+                    let q = initialQuest;
                     try {
+                        if (reserved.has(q.id)) return;
                         const cfg = selectTaskConfig(q.config);
                         const questName = q.config?.messages?.questName ?? q.id;
                         const hasTaskConfig = !!cfg?.tasks && typeof cfg.tasks === "object";
@@ -2867,8 +2968,46 @@
                             return runner(q, tInfo, q.userStatus);
                         };
 
-                        if (type === "WATCH_VIDEO") queues.video.push(taskFunc);
-                        else queues.game.push(taskFunc);
+                        reserved.add(q.id);
+                        const scheduled = {
+                            isActive: () => RUNTIME.running && reserved.has(q.id),
+                            run: async () => {
+                                try {
+                                    // The selected quest may have completed, expired, or been
+                                    // enrolled manually since the scan that reserved it.
+                                    const current = getQuests().find(candidate => candidate.id === q.id);
+                                    const currentConfig = current && selectTaskConfig(current.config);
+                                    const currentTask = currentConfig?.tasks
+                                        ? Tasks.detectType(currentConfig, current?.config?.application?.id)
+                                        : null;
+                                    if (!current || !pickerResult.selectedQuests.has(current.id)
+                                        || questAccessSuspendedUntil() || enrollmentBlockedUntil()
+                                        || current.userStatus?.completedAt || !notExpired(current)
+                                        || Tasks.skipped.has(current.id)
+                                        || (!current.userStatus?.enrolledAt && !RUNTIME.autoEnroll)
+                                        || !currentTask || currentTask.type !== tInfo.type
+                                        || currentTask.keyName !== tInfo.keyName || currentTask.target !== tInfo.target
+                                        || String(currentTask.appId ?? 0) !== String(tInfo.appId)) {
+                                        if (Logger.tasks.get(q.id)?.status === "QUEUE") {
+                                            Logger.tasks.delete(q.id);
+                                            Logger.render();
+                                        }
+                                        return;
+                                    }
+                                    q = current;
+                                    await taskFunc();
+                                }
+                                catch (error) {
+                                    const status = Logger.tasks.get(q.id)?.status;
+                                    if (RUNTIME.running && status !== "COMPLETED" && status !== "CLAIMED" && status !== "FAILED") {
+                                        Tasks.failTask(q, tInfo, "Unexpected task error");
+                                    }
+                                    throw error;
+                                } finally { reserved.delete(q.id); }
+                            }
+                        };
+                        if (type === "WATCH_VIDEO") queues.video.push(scheduled);
+                        else queues.game.push(scheduled);
                         scheduledInfo.push({ appId: tInfo.appId, name: tInfo.name, type });
                     } catch (e) {
                         Logger.log(`[Quest] Error processing ${q.id}: ${e.message}`, "err");
@@ -2878,6 +3017,7 @@
                 const totalTasks = queues.video.length + queues.game.length;
 
                 if (totalTasks > 0) {
+                    Logger.log(`[Cycle] Starting loop #${loopCount}...`, "info");
                     Logger.log(`[Cycle] Processing: ${queues.video.length} videos, ${queues.game.length} games.`, "info");
                     const sharedGames = new Map();
                     for (const s of scheduledInfo) {
@@ -2891,9 +3031,8 @@
                         if (count < 2) continue;
                         Logger.log(`[Cycle] ${count} "${name}" quests are the same game. Discord can credit every accepted one while that game runs, so more than one may move even though the limit drives one at a time.`, "info");
                     }
-                    const pGames = runConcurrent(queues.game, 1);
-                    const pVideos = runConcurrent(queues.video, 2);
-                    await Promise.all([pGames, pVideos]);
+                    lanes.game.submit(queues.game);
+                    lanes.video.submit(queues.video);
                 } else {
                     if (active.length === 0) { Logger.log("[System] All available quests are completed!", "success"); break; }
                     else await sleep(rnd(4000, 6000)); // idle loop wait
@@ -2904,11 +3043,15 @@
                 // anti-detection: opt-in randomized idle gap between cycles. each cycle
                 // typically completes 1+ quests, so this throttles overall quest velocity.
                 if (RUNTIME.randomDelay) {
+                    // Preserve the explicitly configured inter-batch wait. Discovery during a
+                    // normal run is independent of settlement; this opt-in mode stays batched.
+                    while (RUNTIME.running && lanesBusy()) await sleep(250);
+                    if (!RUNTIME.running) break;
                     const delayMs = rnd(60000, 1800000); // 1-30 minutes
                     Logger.log(`[Cycle] Loop #${loopCount} complete. Random delay: ${Math.round(delayMs / 60000)}m before rescan.`, "info");
                     await sleep(delayMs);
                 } else {
-                    Logger.log(`[Cycle] Loop #${loopCount} complete. Waiting before rescan...`, "info");
+                    Logger.log(`[Cycle] Loop #${loopCount} complete. Waiting before rescan...`, totalTasks > 0 ? "info" : "debug");
                     await sleep(rnd(2500, 4500));
                 }
                 loopCount++;

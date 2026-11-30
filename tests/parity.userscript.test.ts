@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 
 import { isQuestExpired, recordOutcome as tsRecordOutcome, summarizeRun as tsSummarizeRun } from "../questConfig";
 import { questOrbReward } from "../questRewards";
+import { createSchedulerLane, type SchedulerLaneOptions } from "../schedulerLane";
 import type { QuestOutcome } from "../types";
 
 const SRC = readFileSync(fileURLToPath(new URL("../index.js", import.meta.url)), "utf8");
@@ -78,10 +79,12 @@ writeFileSync(modPath, [
     `    recordOutcome: ${body("recordOutcome")},`,
     `    summarizeRun: ${body("summarizeRun")},`,
     `    parseDiscordSaysErrorBody: ${body("parseDiscordSaysErrorBody")},`,
+    `    createSchedulerLane: ${body("createSchedulerLane")},`,
     "};",
 ].join("\n"));
 
 const us = createRequire(import.meta.url)(modPath) as {
+    createSchedulerLane: typeof createSchedulerLane;
     notExpiredWith: (mods: { QuestStore: any; }) => (q: any) => boolean;
     orbReward: (config: any) => { orbs: number; premium: number; } | null;
     recordOutcome: (m: Map<string, string>, id: string, o: string) => void;
@@ -198,3 +201,37 @@ test("notExpired agrees with the plugin's isQuestExpired on every store and ques
     }
     assert.deepEqual(mismatches, [], `userscript and plugin disagree on expiry:\n  ${mismatches.join("\n  ")}`);
 });
+
+// Execute the same scheduling regression against both actual implementations. Delayed workers
+// and startup delays are controlled without real timers or network calls.
+for (const [name, make] of [["plugin", createSchedulerLane], ["userscript", us.createSchedulerLane]] as const) {
+    test(`${name}: new scans fill free slots while prior work is still pending`, async () => {
+        const started: string[] = [];
+        const ends: Array<() => void> = [];
+        const errors: unknown[] = [];
+        const options: SchedulerLaneOptions = {
+            getLimit: () => 2,
+            isRunning: () => true,
+            stagger: async () => {},
+            onError: error => errors.push(error),
+        };
+        const lane = make(options);
+        const task = (id: string) => ({
+            isActive: () => true,
+            run: () => { started.push(id); return new Promise<void>(resolve => ends.push(resolve)); },
+        });
+        const flush = async () => { for (let n = 0; n < 20; n++) await Promise.resolve(); };
+        lane.submit([task("first")]);
+        await flush();
+        lane.submit([task("second"), task("third")]);
+        await flush();
+        assert.deepEqual(started, ["first", "second"]);
+        ends[0]();
+        await flush();
+        assert.deepEqual(started, ["first", "second", "third"]);
+        ends[1](); ends[2]();
+        await flush();
+        assert.equal(lane.busy(), false);
+        assert.deepEqual(errors, []);
+    });
+}
