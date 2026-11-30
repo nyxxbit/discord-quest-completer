@@ -4,6 +4,19 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * FIFO request queue with exponential backoff and rate-limit awareness.
+ * Single serialized queue for quest progress/enrollment POSTs.
+ *
+ * Decisions:
+ *   - 429 / 5xx → retryable, backoff with jitter, up to MAX_RETRIES.
+ *   - 4xx (except 429) → reject to caller, who decides skip vs surface.
+ *   - Global 429 freezes the whole queue; endpoint 429 reschedules just
+ *     that request.
+ *   - Per-task AbortSignal cancels queued/backoff work synchronously. A POST
+ *     already on the wire is allowed to settle, but its continuation stays dead.
+ */
+
 import { COMPANION_EVENT_CODES, companionFailure, emitCompanionEvent } from "./companionEvents";
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));

@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Per-task-type handlers. Mirrors the Tasks module in ./index.js,
+ * minus the DOM render/dashboard concerns. Phases 3-4 ported here.
+ */
+
 import { Logger } from "@utils/Logger";
 import type { PluginNative } from "@utils/types";
 

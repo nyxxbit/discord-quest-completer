@@ -4,6 +4,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * OrionQuests quest-target regression tests.
+ * Run from a Vencord checkout:
+ * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/questTarget.test.ts
+ */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 

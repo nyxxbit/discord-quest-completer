@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Read-only scheduler metadata for companion consumers.
+ */
+
 import type { TaskType } from "./types";
 
 export type SchedulerLane = "game" | "video";

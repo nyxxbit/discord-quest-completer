@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Pure helpers for Discord's legacy taskConfig and current taskConfigV2 shapes.
+ */
+
 import type { DetectedTask, Quest, QuestOutcome, RunSummary, TaskType } from "./types";
 
 export function taskEntries(tasks: unknown): Array<[string, any]> {

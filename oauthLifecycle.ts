@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Pure helpers for account-safe compensating OAuth cleanup.
+ */
+
 export interface OAuthGrantLike {
     id: string;
     application?: { id?: string; };

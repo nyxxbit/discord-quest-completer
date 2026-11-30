@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Shared types. Discord's internal Flux store shapes are loose by
+ * nature, so we describe only the fields we touch.
+ */
+
 export interface Quest {
     id: string;
     config?: {

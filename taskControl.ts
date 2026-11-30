@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Per-quest task lifetime tracking. A TaskControl belongs to exactly one
+ * scheduler generation and never becomes active again after cancellation.
+ */
+
 export type Cleanup = () => void;
 
 export interface CleanupResult {

@@ -4,6 +4,19 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Bridge between the settings panel and the running engine.
+ *
+ * Vencord calls a setting's onChange the moment the user flips it, but
+ * settings.ts cannot reach into orion.ts to act on it: orion.ts imports
+ * settings.ts, so the reverse import would close a cycle. This module
+ * imports nothing, so both sides can depend on it.
+ *
+ * The engine registers its handlers at start and clears them at stop. A
+ * hook left pointing at a torn-down engine is the same class of bug as
+ * the module state that used to outlive it.
+ */
+
 type Handler<T> = (value: T) => void;
 
 let onAchievementBypass: Handler<boolean> | null = null;

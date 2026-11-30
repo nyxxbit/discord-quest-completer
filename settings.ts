@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Plugin settings, exposed in Vencord's plugin settings UI.
+ * Persisted via Vencord's DataStore.
+ */
+
 import { definePluginSettings } from "@api/Settings";
 import { OptionType } from "@utils/types";
 

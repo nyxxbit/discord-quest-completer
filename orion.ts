@@ -4,6 +4,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Main orchestration. Loads stores via Vencord's webpack helpers,
+ * runs the cycle loop that JIT-enrolls and dispatches handlers per
+ * task type, and surfaces progress through the dashboard registry.
+ */
+
 import { SettingsStore } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import { findByProps, findStore } from "@webpack";

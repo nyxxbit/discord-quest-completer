@@ -4,6 +4,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * OrionQuests account-identity regression tests.
+ * Run from a Vencord checkout:
+ * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/accountIdentity.test.ts
+ */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 

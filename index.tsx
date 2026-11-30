@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Plugin entry. Registers metadata, lifecycle, Flux enrollment wake-up,
+ * and the /orion slash command (start | stop | status | pause | resume).
+ */
+
 import { ApplicationCommandInputType, ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
 import definePlugin from "@utils/types";
 

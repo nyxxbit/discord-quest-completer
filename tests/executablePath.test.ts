@@ -4,6 +4,13 @@
  * SPDX-License-Identifier: MIT
  */
 
+/*
+ * Which executable a spoofed game claims, and where it says it lives.
+ *
+ * Every payload below is the real `executables` array Discord returned from
+ * /applications/public on 2026-09-21 for a quest that was live that day, copied verbatim.
+ */
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
