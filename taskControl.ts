@@ -113,7 +113,7 @@ export class TaskControlRegistry {
 
     markStarted(questId: string, generation: number): boolean {
         const control = this.controls.get(questId);
-        if (!control || control.generation !== generation || !control.active) return false;
+        if (!control || control.generation !== generation || !control.active || control.started) return false;
         control.started = true;
         return true;
     }
