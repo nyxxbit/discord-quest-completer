@@ -16,7 +16,12 @@ function Get-PnpmInvocation([string] $PackageManager) {
 }
 
 function Assert-VencordRevision([string] $SourceRoot, [string] $Ref) {
-    $head = git -C $SourceRoot rev-parse HEAD 2>$null
+    # git reports a non-checkout on stderr, and Windows PowerShell 5.1 turns that into a
+    # terminating error under 'Stop', so git's text would replace the message below.
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $head = git -C $SourceRoot rev-parse HEAD 2>$null }
+    finally { $ErrorActionPreference = $prev }
     if ($LASTEXITCODE -ne 0 -or -not $head) {
         throw "'$SourceRoot' is not a git checkout; cannot verify the Vencord revision."
     }
