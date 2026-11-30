@@ -79,8 +79,8 @@ test("a quest with no tasks at all is blocked", () => {
 });
 
 test("the web client is blocked from game and stream quests, but not from video ones", () => {
-    assert.match(String(blocker({ isDesktop: false })), /needs the desktop app/);
-    assert.match(String(blocker({ isDesktop: false, detected: { ...RUNNABLE, type: "STREAM" } })), /needs the desktop app/);
+    assert.match(String(blocker({ isDesktop: false })), /needs the official Discord desktop app/);
+    assert.match(String(blocker({ isDesktop: false, detected: { ...RUNNABLE, type: "STREAM" } })), /needs the official Discord desktop app/);
     assert.equal(blocker({ isDesktop: false, detected: { ...RUNNABLE, type: "WATCH_VIDEO" } }), null);
 });
 

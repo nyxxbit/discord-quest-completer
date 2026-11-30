@@ -340,7 +340,7 @@
 
         const { type, target, appId } = typeData;
 
-        if (!isDesktop && (type === "GAME" || type === "STREAM")) return `"${name}" needs the desktop app for its ${type} task.`;
+        if (!isDesktop && (type === "GAME" || type === "STREAM")) return `"${name}" needs the official Discord desktop app for its ${type} task.`;
         if (target <= 0) return `"${name}" has an invalid target (${target}).`;
         // GAME/STREAM impersonate a specific application. Without a real id the fake process is
         // unidentifiable and Discord silently never counts it, so skip rather than run a task

@@ -131,7 +131,10 @@ export interface QuestRunnability {
     keys: string[];
     /** What detectType made of the quest, or null when it made nothing of it. */
     detected: DetectedTask | null;
-    /** IS_DESKTOP. The web client cannot spoof a game process or a stream. */
+    /**
+     * Official desktop client only. The web client cannot spoof a game, and Discord refuses
+     * Vesktop's PLAY_ON_DESKTOP heartbeats (issue #103). STREAM rides the same desktop session.
+     */
     isDesktop: boolean;
 }
 
@@ -171,7 +174,7 @@ export function questBlocker(q: QuestRunnability): string | null {
     const { type, target, appId } = q.detected;
 
     if (!q.isDesktop && (type === "GAME" || type === "STREAM")) {
-        return `"${q.name}" needs the desktop app for its ${type} task.`;
+        return `"${q.name}" needs the official Discord desktop app for its ${type} task.`;
     }
     if (target <= 0) return `"${q.name}" has an invalid target (${target}).`;
     if ((type === "GAME" || type === "STREAM") && !appId) {

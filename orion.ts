@@ -30,7 +30,9 @@ import type { OrionRuntime, Quest, Stores, TaskInfo, TaskType } from "./types";
 import { debug, rnd, sleep, trafficMetadataSealed } from "./util";
 
 const logger = new Logger("OrionQuests");
-const IS_DESKTOP = IS_DISCORD_DESKTOP || IS_VESKTOP;
+// Not IS_VESKTOP: Vesktop can spoof the game, but its session identifies as a browser and Discord
+// answers every PLAY_ON_DESKTOP heartbeat from it with 401 code 40001 (issue #103).
+const IS_DESKTOP = IS_DISCORD_DESKTOP;
 
 const Sound = {
     play(type: "tick" | "done"): void {
