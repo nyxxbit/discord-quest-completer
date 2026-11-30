@@ -833,7 +833,7 @@ async function mainLoop(
 
             const queues: { video: ScheduledTask[]; game: ScheduledTask[]; } = { video: [], game: [] };
             // Collected alongside the queues so the cycle can point out quests that are the same
-            // game and will finish together (issue #95). Kept separate from ScheduledTask, which
+            // game and can progress together (issue #95). Kept separate from ScheduledTask, which
             // deliberately carries only run/isActive.
             const scheduledInfo: { appId: string | number; name: string; type: string; }[] = [];
 

@@ -2782,7 +2782,7 @@
                 }
 
                 const queues = { video: [], game: [] };
-                // issue #95: GAME quests that are the same app all progress while one of them
+                // issue #95: GAME quests that are the same app can all progress while one of them
                 // runs, so the cycle below says so instead of it looking like the limit was
                 // bypassed. Mirrors summarizeSharedGameQuests in the plugin's questConfig.ts.
                 const scheduledInfo = [];
@@ -2889,7 +2889,7 @@
                     }
                     for (const { name, count } of sharedGames.values()) {
                         if (count < 2) continue;
-                        Logger.log(`[Cycle] ${count} "${name}" quests are the same game, so Discord credits all ${count} while it runs once and they finish together. The limit still drives one at a time.`, "info");
+                        Logger.log(`[Cycle] ${count} "${name}" quests are the same game. Discord can credit every accepted one while that game runs, so more than one may move even though the limit drives one at a time.`, "info");
                     }
                     const pGames = runConcurrent(queues.game, 1);
                     const pVideos = runConcurrent(queues.video, 2);

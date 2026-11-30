@@ -211,8 +211,8 @@ test("a filter recorded after a completion never overwrites it", () => {
     assert.equal(summarizeRun(outcomesOf(["q1", "completed"], ["q1", "filtered"])).finished, 1);
 });
 
-// Issue #95: several quests that are the same game progress together because Discord credits
-// every enrolled quest of a game while it runs once. The run announces that so it does not read
+// Issue #95: several quests that are the same game can progress together because Discord credits
+// the enrolled quests of a game while it runs. The run announces that so it does not read
 // as the concurrency limit being bypassed.
 const game = (appId: string | number, name: string) => ({ appId, name, type: "GAME" });
 
