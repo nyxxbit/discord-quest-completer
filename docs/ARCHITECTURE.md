@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how Orion is structured internally. It is intended for contributors and the curious, not as a user guide. Last reviewed against `index.js` **v4.11.5**.
+This document describes how Orion is structured internally. It is intended for contributors and the curious, not as a user guide. Last reviewed against `index.js` **v4.11.6**.
 
 ## High-level overview
 
@@ -244,6 +244,7 @@ All already in code, not proposals:
 
 - **Discord Desktop** (Stable, PTB, Canary). Stable needs Vencord for store discovery (issue #20).
 - **Browsers / script-injection mobile browsers**: web-compatible quests only; `GAME`/`STREAM` are filtered out via `SYS.IS_DESKTOP`.
+- **Vesktop / Equibop**: treated like a browser for `GAME`/`STREAM`. The plugin gates on `IS_DISCORD_DESKTOP` alone, because Discord answers a Vesktop session's `PLAY_ON_DESKTOP` heartbeat with 401, code 40001 (#103), even though the running-game spoof installs fine there.
 - **ACHIEVEMENT bypass on Desktop**: needs the relay or the Vencord plugin (CSP can't be escaped from the renderer alone). On web Discord the direct fetch works.
 
 ## Vencord plugin (repo root: `index.tsx` + siblings)
