@@ -295,3 +295,19 @@ lifecycle messages that exist before the `Logger` does, and no companion should 
 ## Contributing
 
 See `CONTRIBUTING.md` in the repo root.
+
+### Run-owned scheduler lanes
+
+The plugin scans QuestStore independently of worker settlement. Each lane owns its queue, live worker slots and startup stagger across scans; enrollment while another quest is active can enter an available slot on the next scan without restarting the engine. Queued tasks re-read their current store entry, task identity and account restrictions at launch, so work that completed, expired, became ineligible or changed during the wait is not dispatched from a stale snapshot. A suspension or enrollment block that appears between scans prevents another queued worker from starting; the next scan performs the normal engine stop. Lane membership checks generation ownership only; the dispatch gate checks account identity and releases ineligible reservations. This distinction prevents a temporary account mismatch observed by a lane (before the next scan or UserStore notification) from stranding a QUEUE row with an unstarted generation. Existing task generations remain the authority for deduplication and cancellation, and a lane's limit is captured when it becomes active until it drains. Stop closes both pools, and stale lane metadata tokens cannot clear a replacement run. Completion waits for live lanes to settle before summarizing. The userscript mirrors the lane mechanism with a run-local reservation set and retains its explicit opt-in inter-batch delay semantics. No request cadence or concurrency defaults change.
+
+Idle scans are debug-only. Normal cycle start, processing and completion events describe scans submitting new work; empty scans do not emit those companion events. Errors, restriction warnings, run summaries and the userscript's configured delay notices remain visible.
+
+### Run lifecycle ownership
+
+Deferred Stop callbacks are scoped to the requesting run. Synchronous Start/Stop reentry during destructive teardown cannot publish or tear down another run, while observers may still start a new run after ordinary teardown has finished. A settling worker retires an orphaned RUNNING row only when it still owns that exact row and the active run; paused, terminal and replacement rows remain untouched.
+
+Pause publishes its row only if the original account and current pause intent still own the mutation after synchronous cancellation. A newer Resume may publish QUEUE before the old generation settles, but it cannot revive that generation. Duplicate confirmed account notifications do not reset an already reconciled session.
+
+GAME/STREAM handlers track attempted dispatcher listener acquisitions individually and roll back a partial subscription, including synchronous cancellation during setup. Completion callbacks remain owned by the handler promise until they settle, even after task cancellation removes the process/stream and listener resources; rejection propagates to the worker's existing recovery path.
+
+The standalone userscript also rolls back partial resource acquisition and listener registration on Stop or setup failure, disregards duplicate terminal callbacks, and binds asynchronous completion settlement to its worker promise. No changes to the existing request or progress mechanism are made.
