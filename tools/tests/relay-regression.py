@@ -77,6 +77,10 @@ def fallback_checks():
     blocker = socket.socket()
     if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
         blocker.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        # The relay checked above just let go of the port and Linux holds it in TIME_WAIT. Reuse
+        # lets the blocker take it, and Linux still refuses the relay's bind while the blocker listens.
+        blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     blocker.bind(("127.0.0.1", PRIMARY))
     blocker.listen()
     try:
