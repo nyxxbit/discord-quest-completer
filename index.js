@@ -11,7 +11,7 @@
 
     const CONFIG = {
         NAME: "Orion",
-        VERSION: "v4.11.6",
+        VERSION: "v4.11.7",
         THEME: "#5865F2", // discord blurple
         SUCCESS: "#3BA55C",
         WARN: "#faa61a",
