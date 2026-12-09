@@ -941,6 +941,7 @@
                 if (logs) logs.style.display = "none";
 
                 const items = [];
+                const desktopOnly = [];
                 const rewardTypes = new Map();
                 const questTypes = new Set();
                 // Decided once for the whole list, so every card and the selected total print
@@ -956,8 +957,12 @@
 
                     const typeData = Tasks.detectType(cfg, q.config?.application?.id);
                     if (!typeData) return;
-                    // exclude desktop-only quests (play/stream) on any non-desktop clients
-                    if (!SYS.IS_DESKTOP && (typeData.type === "GAME" || typeData.type === "STREAM")) return;
+                    // Desktop-only quests (play/stream) cannot run off the official desktop app. They used
+                    // to vanish from the list without a word, which read as Orion not seeing them (#113).
+                    if (!SYS.IS_DESKTOP && (typeData.type === "GAME" || typeData.type === "STREAM")) {
+                        desktopOnly.push(q.config?.messages?.questName ?? "Unknown Quest");
+                        return;
+                    }
 
                     const rw = q.config?.rewardsConfig?.rewards?.[0];
                     const orbs = orbReward(q.config);
@@ -990,6 +995,12 @@
                         color: meta.color
                     });
                 });
+
+                // Logged before the empty-list return too, so a list of nothing but game quests still says why.
+                const desktopOnlyNote = desktopOnly.length
+                    ? `${desktopOnly.length} game or stream quest(s) hidden, they need the official Discord desktop app`
+                    : "";
+                if (desktopOnlyNote) Logger.log(`[Picker] ${desktopOnlyNote}: ${desktopOnly.join(", ")}.`, "warn");
 
                 if (!items.length) return closePicker({ selectedQuests: new Set(), autoEnroll: false, autoClaim: false, playSound: false });
 
@@ -1042,6 +1053,7 @@
                         </div>
 
                         <div id="orion-orb-total" class="orb-total"></div>
+                        ${desktopOnlyNote ? `<div id="orion-desktop-only" class="orb-total" style="display: block; color: var(--text-muted);">${esc(desktopOnlyNote)}</div>` : ""}
 
                         <div class="picker-actions">
                             <button type="button" class="quest-pick-btn deselect" id="select-all-btn">DESELECT ALL</button>
