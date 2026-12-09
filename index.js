@@ -1942,7 +1942,10 @@
         // and TypeError on CSP/network. Probes in order: localhost relay (no mod needed
         // see tools/orion-relay/), VencordNative plugin (CSP-free via IPC to main
         // process), DiscordNative HTTP candidates (if any exist), raw fetch.
-        _relayUrl: "http://127.0.0.1:43210",
+        // 43210 first, then the port a newer relay falls back to when Windows reserves 43210
+        // (WSL 2 mirrored networking, #112). Same order as the relay's own list.
+        _relayPorts: [43210, 23210],
+        _relayUrl: null,
         _relayProbe: null,
         _relayProbeAt: 0,
         RELAY_PROBE_TTL: 60000, // re-probe after a minute instead of trusting one answer forever
@@ -1956,17 +1959,27 @@
             if (this._relayProbe && Date.now() - this._relayProbeAt < this.RELAY_PROBE_TTL) return this._relayProbe;
             this._relayProbeAt = Date.now();
             return this._relayProbe = (async () => {
-                try {
-                    const r = await Promise.race([
-                        fetch(`${this._relayUrl}/health`, { method: "GET", redirect: "error" }),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error("probe timeout")), 800))
-                    ]);
-                    if (!RUNTIME.running) return false;
-                    if (r.ok) Logger.log("[Bypass] Orion Relay detected on 127.0.0.1:43210.", "info");
-                    return r.ok;
-                } catch (_) {
-                    return false;
+                for (const port of this._relayPorts) {
+                    const url = `http://127.0.0.1:${port}`;
+                    try {
+                        const r = await Promise.race([
+                            fetch(`${url}/health`, { method: "GET", redirect: "error" }),
+                            new Promise((_, reject) => setTimeout(() => reject(new Error("probe timeout")), 800))
+                        ]);
+                        if (!RUNTIME.running) return false;
+                        // The relay is handed the Discord Says token and proxy ticket, so a 200 from
+                        // whatever else listens on one of these ports is not enough. Every relay
+                        // since v4.9 names itself on /health.
+                        const health = r.ok ? await r.json().catch(() => null) : null;
+                        if (health?.name !== "orion-relay") continue;
+                        this._relayUrl = url;
+                        Logger.log(`[Bypass] Orion Relay detected on 127.0.0.1:${port}.`, "info");
+                        return true;
+                    } catch (_) {
+                        if (!RUNTIME.running) return false;
+                    }
                 }
+                return false;
             })();
         },
 

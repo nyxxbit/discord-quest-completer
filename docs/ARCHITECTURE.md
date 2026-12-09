@@ -186,7 +186,7 @@ Trust model: Discord delegates progress validation to the activity backend, so a
 
 Steps 4-5 hit `*.discordsays.com`, which the renderer CSP forbids. `Tasks._bypassPost` tries transports in priority order, first hit wins:
 
-1. **Localhost relay** on `127.0.0.1:43210` (CSP allows `connect-src http://127.0.0.1:*`). No client mod.
+1. **Localhost relay** on `127.0.0.1:43210` (CSP allows `connect-src http://127.0.0.1:*`). No client mod. It falls back to `23210` when Windows refuses `43210` (WSL 2 mirrored networking reserves a 4096-port block below 49152 whose position varies by machine, #112), and the userscript probes both in that order, accepting only a `/health` that names `orion-relay`.
 2. **Vencord native module** via `VencordNative.pluginHelpers.OrionQuests` (main-process fetch).
 3. **DiscordNative HTTP probes.** Best-effort, in case a future build exposes a generic HTTP method.
 4. **Direct fetch.** Works on web Discord (no CSP), blocked on Desktop.

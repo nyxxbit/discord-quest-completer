@@ -32,7 +32,7 @@ The [latest release](https://github.com/nyxxbit/discord-quest-completer/releases
 | File | What it is | Who it's for |
 |---|---|---|
 | `index.js` | The userscript. Paste into DevTools, no install. | Anyone comfortable opening the console. Needs Vencord on Discord Stable, see below. |
-| `orion-relay-vX.zip` | A small localhost HTTP listener on `127.0.0.1:43210`. PowerShell and Python versions. | Only if you want achievement quests **and** you're using the userscript without the plugin. Explained under [Achievement quests](#achievement-quests). |
+| `orion-relay-vX.zip` | A small localhost HTTP listener on `127.0.0.1:43210`, or `23210` when Windows reserves that port. PowerShell and Python versions. | Only if you want achievement quests **and** you're using the userscript without the plugin. Explained under [Achievement quests](#achievement-quests). |
 | `orion-vencord-bundle-vX.zip` | Copies a prebuilt Vencord over an existing Vencord install. `INSTALL.cmd`, no build tools. | Someone non-technical who already has Vencord and wants this working in one double-click. Freezes their Vencord version, see the note below. |
 | `orion-devbuild-installer-vX.zip` | Builds Vencord from source with the plugin in it, as a real git clone. | Same person, but they want Vencord to keep auto-updating. Takes 5 to 15 minutes and downloads roughly 300 MB. Pulls Node 22 and Git via winget if missing. |
 
@@ -87,7 +87,7 @@ These can't be faked client side, so completing one means authorizing the quest'
 
 Discord's renderer blocks requests to `discordsays.com` outright via CSP, so the request has to leave the renderer. Orion tries, in order:
 
-1. The localhost relay on `127.0.0.1:43210`, if it's running. Discord's CSP allows loopback, so this works with no client mod at all.
+1. The localhost relay on `127.0.0.1:43210` (or `23210`), if it's running. Discord's CSP allows loopback, so this works with no client mod at all.
 2. The Vencord plugin's native module, which runs the request in Electron's main process where CSP doesn't apply.
 3. A direct `fetch`, which only works on Discord in a browser.
 

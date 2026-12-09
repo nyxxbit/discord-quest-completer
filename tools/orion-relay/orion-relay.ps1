@@ -1,30 +1,44 @@
 # Orion Relay: a small localhost HTTP relay for the userscript ACHIEVEMENT bypass.
 #
 # Discord's renderer CSP allows connect-src to http://127.0.0.1:* but blocks
-# *.discordsays.com directly. This script listens on 127.0.0.1:43210 and forwards
-# POSTs from the userscript to the activity backend, bypassing CSP without
-# requiring Vencord / BetterDiscord / any client mod.
+# *.discordsays.com directly. This script listens on 127.0.0.1:43210 (or 23210 when
+# Windows reserves that port) and forwards POSTs from the userscript to the activity
+# backend, bypassing CSP without requiring Vencord / BetterDiscord / any client mod.
 #
 # Run by double-clicking start-relay.cmd. Leave the window open while the
 # userscript runs. Close it (Ctrl+C or X) when done.
 
 $ErrorActionPreference = 'Continue'
-$port = 43210
-$prefix = "http://127.0.0.1:$port/"
 
 # allowed upstream hosts. Only discordsays activity backends are forwarded to.
 $allowedHostPattern = '^[0-9]+\.discordsays\.com$'
 
-$listener = New-Object System.Net.HttpListener
-$listener.Prefixes.Add($prefix)
-try {
-    $listener.Start()
-} catch {
-    Write-Host "[Orion Relay] Failed to bind $prefix : $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host "Another instance may be running, or the port is taken. Close it and retry."
+# 43210 first, so a userscript older than the fallback still finds the relay. 23210 when Windows
+# refuses it: WSL 2 mirrored networking reserves a 4096-port block for Linux ephemeral ports below
+# 49152, and where that block lands varies by machine (#112). Below 32768 sits outside it and
+# outside Windows' own dynamic range. The userscript probes both, in this order.
+$ports = 43210, 23210
+$listener = $null
+foreach ($candidatePort in $ports) {
+    $candidate = New-Object System.Net.HttpListener
+    $candidate.Prefixes.Add("http://127.0.0.1:$candidatePort/")
+    try {
+        $candidate.Start()
+        $listener = $candidate
+        $port = $candidatePort
+        break
+    } catch {
+        Write-Host "[Orion Relay] Failed to bind http://127.0.0.1:$candidatePort/ : $($_.Exception.Message)" -ForegroundColor Yellow
+        $candidate.Close()
+    }
+}
+if (-not $listener) {
+    Write-Host "Another instance may be running, or the ports are taken. Close it and retry." -ForegroundColor Red
     Read-Host "Press Enter to exit"
     exit 1
 }
+$prefix = "http://127.0.0.1:$port/"
+if ($port -ne $ports[0]) { Write-Host "[Orion Relay] Using $port instead, the userscript looks there too." }
 
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host " Orion Relay listening on $prefix" -ForegroundColor Cyan

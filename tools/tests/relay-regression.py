@@ -11,6 +11,7 @@ Covers orion-relay.py. orion-relay.ps1 is a hand-kept port with the same wire
 protocol, so a change here needs the matching change there.
 """
 import json
+import socket
 import subprocess
 import sys
 import time
@@ -19,7 +20,7 @@ import urllib.request
 from pathlib import Path
 
 RELAY = Path(__file__).resolve().parents[1] / "orion-relay" / "orion-relay.py"
-BASE = "http://127.0.0.1:43210"
+PRIMARY, FALLBACK = 43210, 23210
 PROXY_BODY = json.dumps({
     "url": "https://123.discordsays.com/.proxy/acf/authorize",
     "headers": {},
@@ -35,9 +36,9 @@ def check(name, condition, detail=""):
         failures.append(name)
 
 
-def request(method, path, headers=None, data=None):
+def request(method, path, headers=None, data=None, port=PRIMARY):
     """Returns (status, body, response_headers). An HTTP error is a result, not an exception."""
-    req = urllib.request.Request(f"{BASE}{path}", data=data, headers=headers or {}, method=method)
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers or {}, method=method)
     try:
         with urllib.request.urlopen(req, timeout=10) as res:
             return res.status, res.read().decode("utf-8", "replace"), dict(res.headers)
@@ -45,25 +46,70 @@ def request(method, path, headers=None, data=None):
         return e.code, e.read().decode("utf-8", "replace"), dict(e.headers)
 
 
-def main():
-    relay = subprocess.Popen([sys.executable, str(RELAY)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def port_in_use(port):
     try:
-        for _ in range(50):
-            # A relay already running on the port would answer every probe below and the suite
-            # would pass without ever testing this checkout. The relay exits non-zero when the
-            # bind fails, so a dead child here means the port was taken, not that it is slow.
-            if relay.poll() is not None:
-                print("127.0.0.1:43210 is already in use; stop the running relay and re-run.")
-                return 1
-            try:
-                request("GET", "/health")
-                break
-            except Exception:
-                time.sleep(0.1)
-        else:
-            print("relay did not come up on 127.0.0.1:43210")
-            return 1
+        socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+        return True
+    except OSError:
+        return False
 
+
+def start_relay(port):
+    """Start the checkout's relay and wait for it on `port`. Returns the process, or None."""
+    relay = subprocess.Popen([sys.executable, str(RELAY)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        if relay.poll() is not None:
+            return None
+        try:
+            request("GET", "/health", port=port)
+            return relay
+        except Exception:
+            time.sleep(0.1)
+    relay.terminate()
+    relay.wait(timeout=10)
+    return None
+
+
+def fallback_checks():
+    # Windows answers a bind into a reserved range (WSL 2 mirrored networking, #112) with
+    # WinError 10013, the same error an exclusive holder of the port produces. On Linux a plain
+    # listener is enough to make the bind fail.
+    blocker = socket.socket()
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        blocker.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    blocker.bind(("127.0.0.1", PRIMARY))
+    blocker.listen()
+    try:
+        relay = start_relay(FALLBACK)
+        check(f"relay falls back to {FALLBACK} when {PRIMARY} is refused", relay is not None, "it did not come up")
+        if relay is None:
+            return
+        try:
+            status, body, _ = request("GET", "/health", port=FALLBACK)
+            check("fallback relay names itself on /health", status == 200 and '"name":"orion-relay"' in body, f"{status} {body}")
+            # The rebinding guard has to follow the port actually bound, or a request carrying the
+            # primary's Host would pass on the fallback.
+            status, body, _ = request("GET", "/health", {"Host": f"127.0.0.1:{PRIMARY}"}, port=FALLBACK)
+            check("fallback refuses the primary's Host", status == 403, f"{status} {body}")
+        finally:
+            relay.terminate()
+            relay.wait(timeout=10)
+    finally:
+        blocker.close()
+
+
+def main():
+    # A relay already running on either port would answer the probes below and the suite would
+    # pass without ever testing this checkout, so refuse to start rather than test someone else's.
+    busy = [p for p in (PRIMARY, FALLBACK) if port_in_use(p)]
+    if busy:
+        print(f"127.0.0.1:{busy[0]} is already in use; stop the running relay and re-run.")
+        return 1
+    relay = start_relay(PRIMARY)
+    if relay is None:
+        print(f"relay did not come up on 127.0.0.1:{PRIMARY}")
+        return 1
+    try:
         print("Orion relay regression")
 
         status, body, _ = request("GET", "/health")
@@ -116,15 +162,17 @@ def main():
 
         _, _, headers = request("OPTIONS", "/proxy", {"Origin": "https://evil.example"})
         check("preflight gives no ACAO to other origins", "Access-Control-Allow-Origin" not in headers, str(headers))
-
-        if failures:
-            print(f"\n{len(failures)} check(s) failed: {', '.join(failures)}")
-            return 1
-        print("\nAll relay checks passed.")
-        return 0
     finally:
         relay.terminate()
         relay.wait(timeout=10)
+
+    fallback_checks()
+
+    if failures:
+        print(f"\n{len(failures)} check(s) failed: {', '.join(failures)}")
+        return 1
+    print("\nAll relay checks passed.")
+    return 0
 
 
 if __name__ == "__main__":

@@ -2,9 +2,9 @@
 """Orion Relay: a small localhost HTTP relay for the userscript ACHIEVEMENT bypass.
 
 Discord's renderer CSP allows connect-src to http://127.0.0.1:* but blocks
-*.discordsays.com directly. This listens on 127.0.0.1:43210 and forwards POSTs
-from the userscript to the activity backend, bypassing CSP without requiring
-Vencord / BetterDiscord / any client mod.
+*.discordsays.com directly. This listens on 127.0.0.1:43210 (or 23210 when Windows
+reserves that port) and forwards POSTs from the userscript to the activity backend,
+bypassing CSP without requiring Vencord / BetterDiscord / any client mod.
 
 Run:  python3 orion-relay.py    (Ctrl+C to stop)
 
@@ -19,7 +19,12 @@ import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PORT = 43210
+# 43210 first, so a userscript older than the fallback still finds the relay. 23210 when Windows
+# refuses it: WSL 2 mirrored networking reserves a 4096-port block for Linux ephemeral ports below
+# 49152, and where that block lands varies by machine (#112). Below 32768 sits outside it and
+# outside Windows' own dynamic range. The userscript probes both, in this order.
+PORTS = (43210, 23210)
+PORT = PORTS[0]  # reassigned in main() to the port actually bound, which the Host check compares to
 HOST = "127.0.0.1"
 
 # only forward to discordsays activity backends
@@ -164,12 +169,20 @@ _opener = urllib.request.build_opener(_NoRedirect)
 
 
 def main():
-    try:
-        server = ThreadingHTTPServer((HOST, PORT), Handler)
-    except OSError as e:
-        print(f"[Orion Relay] Failed to bind {HOST}:{PORT} : {e}")
-        print("Another instance may be running, or the port is taken. Close it and retry.")
+    global PORT
+    server = None
+    for port in PORTS:
+        try:
+            server = ThreadingHTTPServer((HOST, port), Handler)
+            PORT = port
+            break
+        except OSError as e:
+            print(f"[Orion Relay] Failed to bind {HOST}:{port} : {e}")
+    if server is None:
+        print("Another instance may be running, or the ports are taken. Close it and retry.")
         sys.exit(1)
+    if PORT != PORTS[0]:
+        print(f"[Orion Relay] Using {PORT} instead, the userscript looks there too.")
     bar = "=" * 42
     print(bar)
     print(f" Orion Relay listening on http://{HOST}:{PORT}/")
