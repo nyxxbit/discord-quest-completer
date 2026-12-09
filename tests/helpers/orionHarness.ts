@@ -47,6 +47,12 @@ export function createOrionHarness(quests: Quest[] = []) {
         get isQuestAccessSuspended() { return state.suspended; },
         get questEnrollmentBlockedUntil() { return state.blocked ? new Date(Date.now() + 60000) : null; },
     };
+    const accountListeners = new Set<() => void>();
+    const userStore = {
+        getCurrentUser: () => state.account ? { id: state.account } : null,
+        addChangeListener: (listener: () => void) => { accountListeners.add(listener); },
+        removeChangeListener: (listener: () => void) => { accountListeners.delete(listener); },
+    };
     const sleepers: FakeSleep[] = [];
     const starts: Worker[] = [];
     const requests: string[] = [];
@@ -107,7 +113,7 @@ export function createOrionHarness(quests: Quest[] = []) {
             error = (...args: unknown[]) => { errors.push(args); };
         } },
         "@webpack": { findStore: (name: string) => name === "QuestStore" ? store : name === "UserStore"
-            ? { getCurrentUser: () => state.account ? { id: state.account } : null } : {}, findByProps: () => ({}) },
+            ? userStore : {}, findByProps: () => ({}) },
         "@webpack/common": { FluxDispatcher: {}, RestAPI: {} },
         "./patcher": { Patcher: class { clean = noOp; syncPresenceSuppression = noOp; } },
         "./settings": { settings },
@@ -139,6 +145,32 @@ export function createOrionHarness(quests: Quest[] = []) {
         if (previousVesktop === undefined) delete globals.IS_VESKTOP;
         else globals.IS_VESKTOP = previousVesktop;
     }
+    function loadPlugin() {
+        const pluginPath = req.resolve("../../index.tsx");
+        delete req.cache[pluginPath];
+        const mockImports: Record<string, unknown> = {
+            "@api/Commands": { ApplicationCommandInputType: { BUILT_IN: 0 }, ApplicationCommandOptionType: { STRING: 3 }, sendBotMessage: noOp },
+            "@utils/types": { __esModule: true, default: (plugin: unknown) => plugin },
+            "./orion": engine,
+            "./patcher": { repairSuppressedPresence: async () => {} },
+            "./settings": { settings },
+        };
+        try {
+            moduleImpl._load = function(name, parent, main) {
+                if (parent?.filename === pluginPath && Object.hasOwn(mockImports, name)) return mockImports[name];
+                return original.call(this, name, parent, main);
+            };
+            return req(pluginPath).default as {
+                start(): void; stop(): void;
+                setExcludedQuests(accountId: string, ids: readonly string[]): boolean;
+                controlQuest(id: string, action: "pause" | "resume"): Promise<string>;
+                controlAll(action: "pause" | "resume"): Promise<string>;
+            };
+        } finally {
+            moduleImpl._load = original;
+        }
+    }
+    const notifyAccount = () => { for (const listener of [...accountListeners]) listener(); };
     async function advance(ms?: number) {
         const ready = sleepers.filter(s => ms === undefined || s.ms === ms);
         for (const sleeper of ready) {
@@ -157,5 +189,5 @@ export function createOrionHarness(quests: Quest[] = []) {
         for (let n = 0; n < 4; n++) await advance();
         await Promise.all(runPromises);
     }
-    return { engine, state, store, settings: settings.store, starts, requests, errors, logs, sleepers, advance, start, dispose };
+    return { engine, state, store, settings: settings.store, starts, requests, errors, logs, sleepers, advance, start, dispose, loadPlugin, notifyAccount };
 }

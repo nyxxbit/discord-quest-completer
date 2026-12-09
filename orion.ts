@@ -118,6 +118,7 @@ let accountResetInProgress = false;
 let dashboardDispatchDepth = 0;
 let stopQueued = false;
 let stoppingRun = false;
+let replacingExclusions = false;
 
 function retryableHttpStatus(error: any): boolean {
     const status = error?.status ?? error?.statusCode ?? error?.httpStatus;
@@ -282,6 +283,7 @@ function emitDashboard(): void {
 
 function setEntry(id: string, partial: Partial<DashboardEntry> & { name: string; type: TaskType; cur: number; max: number; status: string; }): void {
     if (!RUNTIME.running && (partial.status === "RUNNING" || partial.status === "QUEUE")) return;
+    if (taskControls.isExcluded(id) && (partial.status === "RUNNING" || partial.status === "QUEUE" || partial.status === "PENDING")) return;
 
     const prev = dashboard.get(id) ?? { id, claimable: false, actionRequired: null, reason: null } as DashboardEntry;
     const carried = partial.status === "FAILED" || "reason" in partial ? {} : { reason: null };
@@ -297,8 +299,8 @@ function removeEntry(id: string): void {
 /** Clear every object owned by the previous Discord account without observer re-entry. */
 export function resetForAccountChange(): void {
     if (accountResetInProgress) return;
-    // A companion read may have reconciled the transition before the UserStore
-    // notification arrives. A duplicate cannot tear down the new session.
+    // A companion read or API call may have reconciled the transition before the
+    // UserStore notification arrives. A late duplicate must not clear the new session.
     const current = getCurrentUserId();
     if (current !== null && current === sessionOwnerUserId) return;
     accountResetInProgress = true;
@@ -316,6 +318,7 @@ export function resetForAccountChange(): void {
         // mismatch and recursively enter this teardown while patcher/stores were still live.
         sessionOwnerUserId = null;
         taskControls.clearPaused();
+        taskControls.clearExcluded();
         dashboard.clear();
 
         if (RUNTIME.running || activeRuntime || patcher || stores) stopOrion();
@@ -353,6 +356,42 @@ export function isEngineRunning(): boolean {
 
 export function getLastRunOutcome(): string | null {
     return lastRunOutcome;
+}
+
+/** Optional companion policy, scoped to the currently confirmed Discord account.
+ * A synchronous true acknowledges a complete replacement, not a queued request. */
+export function setExcludedQuests(accountId: string, questIds: readonly string[], ownsPluginLifecycle: () => boolean = () => true): boolean {
+    if (!ownsPluginLifecycle() || replacingExclusions || accountResetInProgress || !accountId || getCurrentUserId() !== accountId) return false;
+    replacingExclusions = true;
+    try {
+        if (reconcileSessionAccount() !== accountId || getCurrentUserId() !== accountId) return false;
+        const ownsPolicy = () => ownsPluginLifecycle() && !accountResetInProgress
+            && getCurrentUserId() === accountId && sessionOwnerUserId === accountId;
+        const result = taskControls.replaceExcluded(questIds, logTaskCleanupError, ownsPolicy);
+        if (result === null || !ownsPolicy()) return false;
+        if (result === "changed") {
+            // Exclusion is not a manual pause. Retire only nonterminal work rows, retaining
+            // an existing PAUSED row so Unignore never erases the user's pause intent.
+            for (const [id, entry] of dashboard) {
+                if (taskControls.isExcluded(id) && (entry.status === "QUEUE" || entry.status === "RUNNING" || entry.status === "PENDING")) {
+                    dashboard.delete(id);
+                }
+            }
+            emitDashboard();
+        }
+        return ownsPolicy();
+    } finally {
+        replacingExclusions = false;
+    }
+}
+
+/** Plugin disable ends the companion policy lifetime; engine Stop alone does not. */
+export function clearExcludedQuests(): void {
+    taskControls.clearExcluded();
+}
+
+export function isQuestExcluded(questId: string): boolean {
+    return reconcileSessionAccount() !== null && taskControls.isExcluded(questId);
 }
 
 export function isQuestPaused(questId: string): boolean {
@@ -838,7 +877,7 @@ async function mainLoop(
                 if (!isRunActive(runId, runRuntime)) break;
 
                 try {
-                    if (taskControls.isPaused(q.id)) continue;
+                    if (taskControls.isPaused(q.id) || taskControls.isExcluded(q.id)) continue;
                     if (taskControls.get(q.id)) continue;
 
                     const cfg = selectQuestTaskConfig(q.config);
