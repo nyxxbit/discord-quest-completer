@@ -107,7 +107,7 @@ export function createOrionHarness(quests: Quest[] = []) {
             error = (...args: unknown[]) => { errors.push(args); };
         } },
         "@webpack": { findStore: (name: string) => name === "QuestStore" ? store : name === "UserStore"
-            ? { getCurrentUser: () => state.account ? { id: state.account } : null } : {}, findByProps: () => ({}) },
+            ? { getCurrentUser: () => state.account ? { id: state.account } : null } : {}, find: () => undefined, findByProps: () => ({}) },
         "@webpack/common": { FluxDispatcher: {}, RestAPI: {} },
         "./patcher": { Patcher: class { clean = noOp; syncPresenceSuppression = noOp; } },
         "./settings": { settings },

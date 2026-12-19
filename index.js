@@ -217,18 +217,56 @@
         return orbs > 0 ? { orbs, premium } : null;
     };
 
-    // Whether Discord pays this account the premium figure. Discord's own quest card decides
-    // with canUseMoreQuestOrbs on its premium feature module, which covers Nitro and Xbox Game
-    // Pass alike, so the same function is called with the signed-in user. When the module is
-    // missing or the call throws the answer is false and the base figure is shown, since
-    // under-promising is the safe side for a number used to pick what to farm.
-    const canUseMoreQuestOrbs = () => {
+    // Reject localization proxies before reading named properties. Webpack exports may use
+    // getters, so require own properties but allow their values to be resolved normally.
+    const isPremiumFeatureModule = candidate => {
         try {
-            const user = Mods.UserStore?.getCurrentUser?.();
-            return user != null && Mods.Premium?.canUseMoreQuestOrbs?.(user) === true;
+            return candidate != null
+                && candidate[Symbol.toStringTag] !== "IntlMessagesProxy"
+                && Object.hasOwn(candidate, "canUseMoreQuestOrbs")
+                && Object.hasOwn(candidate, "canUseShopDiscounts")
+                && typeof candidate.canUseMoreQuestOrbs === "function"
+                && typeof candidate.canUseShopDiscounts === "function";
         } catch {
             return false;
         }
+    };
+
+    // Use the live module cache, not the snapshot taken while loading the core stores.
+    const findPremiumFeatures = moduleCache => {
+        for (const m of Object.values(moduleCache ?? {})) {
+            try {
+                const exp = m?.exports;
+                if (isPremiumFeatureModule(exp)) return exp;
+                if (!exp || typeof exp !== "object" || exp[Symbol.toStringTag] === "IntlMessagesProxy") continue;
+                for (const key of Object.keys(exp)) {
+                    try {
+                        const candidate = exp[key];
+                        if (isPremiumFeatureModule(candidate)) return candidate;
+                    } catch { }
+                }
+            } catch { }
+        }
+        return undefined;
+    };
+
+    // Only select the amount Discord reports for this account. A missing module or failed
+    // check keeps the base figure and is retried the next time the amount is requested.
+    const canUseMoreQuestOrbs = () => {
+        try {
+            if (!Mods.UserStore) Mods.UserStore = Mods.FindUserStore?.();
+            const user = Mods.UserStore?.getCurrentUser?.();
+            if (!user) return false;
+            if (!Mods.Premium) Mods.Premium = Mods.FindPremium?.();
+            if (!isPremiumFeatureModule(Mods.Premium)) {
+                Mods.Premium = undefined;
+                return false;
+            }
+            const result = Mods.Premium.canUseMoreQuestOrbs(user);
+            if (typeof result === "boolean") return result;
+        } catch { }
+        Mods.Premium = undefined;
+        return false;
     };
 
     // The figure the account will receive, so a total built from these sits on the same side
@@ -581,6 +619,9 @@
                 .native-toggle:checked::after { transform: translateX(20px); }
 
                 .orb-total { display: none; padding-top: 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: #5865F2; text-align: center; flex-shrink: 0; }
+                .picker-exclusions { color: var(--text-muted); font-size: 11px; padding-top: 8px; flex-shrink: 0; }
+                .picker-exclusions summary { cursor: pointer; }
+                .picker-exclusions ul { max-height: 100px; overflow-y: auto; margin: 6px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
                 .picker-actions { display: flex; gap: 10px; padding-top: 12px; flex-shrink: 0; }
                 .quest-pick-btn { flex: 1; padding: 10px; border: 1px solid; border-radius: var(--radius-sm, 8px); font-size: 13px; font-weight: 700; cursor: pointer; transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 6px; font-family: inherit; color: #fff;}
                 .quest-pick-btn.start { background-color: var(--control-connected-background-default); border-color: var(--control-connected-border-default); }
@@ -931,32 +972,50 @@
                 const body = document.getElementById("orion-body");
                 const logs = document.getElementById("orion-logs");
 
+                let closed = false;
+                let rewardTimer = null;
                 const closePicker = data => {
+                    if (closed) return;
+                    closed = true;
+                    if (rewardTimer !== null) clearInterval(rewardTimer);
+                    RUNTIME.cleanups.delete(cancelPicker);
                     if (logs) logs.style.display = "block";
                     if (body) { body.classList.remove("picker-mode"); body.innerHTML = ""; }
                     resolve(data);
                 };
+                const cancelPicker = () => closePicker({
+                    selectedQuests: new Set(), autoEnroll: false, autoClaim: false, playSound: false
+                });
 
-                if (!body) return closePicker({ selectedQuests: new Set(), autoEnroll: false, autoClaim: false, playSound: false });
+                if (!body) return cancelPicker();
+                RUNTIME.cleanups.add(cancelPicker);
                 if (logs) logs.style.display = "none";
 
                 const items = [];
                 const desktopOnly = [];
+                const unsupported = [];
                 const rewardTypes = new Map();
                 const questTypes = new Set();
-                // Decided once for the whole list, so every card and the selected total print
-                // the same side of the payout.
-                const boosted = canUseMoreQuestOrbs();
+                // One verdict for the whole list, refreshed while the picker is open.
+                let boosted = canUseMoreQuestOrbs();
 
                 const REWARD_META = { 1: { label: "IN-GAME", color: "#e67e22" }, 3: { label: "AVATAR DECORATION", color: "#a358f2" }, 4: { label: "ORBS", color: "#5865F2" } };
                 const REWARD_FALLBACK = { label: "OTHER", color: "#949ba4" };
 
                 quests.forEach(q => {
                     const cfg = selectTaskConfig(q.config);
-                    if (!cfg?.tasks) return;
-
-                    const typeData = Tasks.detectType(cfg, q.config?.application?.id);
-                    if (!typeData) return;
+                    const hasTaskConfig = !!cfg?.tasks && typeof cfg.tasks === "object";
+                    const typeData = cfg?.tasks ? Tasks.detectType(cfg, q.config?.application?.id) : null;
+                    if (!typeData) {
+                        unsupported.push(questBlocker({
+                            name: q.config?.messages?.questName ?? q.id,
+                            hasTaskConfig,
+                            keys: hasTaskConfig ? taskKeys(cfg.tasks) : [],
+                            typeData,
+                            isDesktop: SYS.IS_DESKTOP
+                        }));
+                        return;
+                    }
                     // Desktop-only quests (play/stream) cannot run off the official desktop app. They used
                     // to vanish from the list without a word, which read as Orion not seeing them (#113).
                     if (!SYS.IS_DESKTOP && (typeData.type === "GAME" || typeData.type === "STREAM")) {
@@ -990,6 +1049,7 @@
                         type: displayType,
                         rewardType,
                         rewardText,
+                        orbReward: orbs,
                         orbs: orbPayout(orbs, boosted),
                         orbText: fmtOrbs(orbs, boosted),
                         color: meta.color
@@ -1001,8 +1061,31 @@
                     ? `${desktopOnly.length} game or stream quest(s) hidden, they need the official Discord desktop app`
                     : "";
                 if (desktopOnlyNote) Logger.log(`[Picker] ${desktopOnlyNote}: ${desktopOnly.join(", ")}.`, "warn");
+                for (const reason of unsupported) Logger.log(`[Picker] ${reason}`, "warn");
 
-                if (!items.length) return closePicker({ selectedQuests: new Set(), autoEnroll: false, autoClaim: false, playSound: false });
+                const unsupportedNotice = unsupported.length ? `
+                    <details class="picker-exclusions">
+                        <summary>${unsupported.length} unsupported quest(s) hidden</summary>
+                        <ul>${unsupported.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>
+                    </details>` : "";
+                const desktopNotice = desktopOnlyNote ? `<div id="orion-desktop-only" class="orb-total" style="display: block; color: var(--text-muted);">${esc(desktopOnlyNote)}</div>` : "";
+
+                // Keep the explanation visible when every quest was excluded, rather than
+                // immediately closing a picker that never showed why its list was empty.
+                if (!items.length) {
+                    const empty = () => closePicker({ selectedQuests: new Set(), autoEnroll: false, autoClaim: false, playSound: false });
+                    if (!unsupported.length && !desktopOnly.length) return empty();
+                    body.innerHTML = `
+                        <div id="orion-picker-form">
+                            <div class="picker-section-title">No supported quests available</div>
+                            ${desktopNotice}
+                            ${unsupportedNotice}
+                            <div class="picker-actions"><button type="button" id="orion-picker-close" class="quest-pick-btn deselect">CLOSE</button></div>
+                        </div>`;
+                    body.classList.add("picker-mode");
+                    document.getElementById("orion-picker-close").onclick = empty;
+                    return;
+                }
 
                 const buildCard = q => `
                     <label class="quest-pick" data-rt="${q.rewardType}" data-qt="${q.type}" data-orbs="${q.orbs}" style="border-left-color: ${q.color};">
@@ -1011,7 +1094,7 @@
                             <div class="task-name" title="${esc(q.name)}">${esc(q.name)}</div>
                             <div class="task-meta" style="justify-content: flex-start; gap: 8px;">
                                 <span style="text-transform: uppercase; color: var(--text-subtle);">${esc(q.type)}</span>
-                                <span style="color: ${q.color};">${esc(q.orbText || q.rewardText)}</span>
+                                <span class="picker-reward" style="color: ${q.color};">${esc(q.orbText || q.rewardText)}</span>
                             </div>
                         </div>
                     </label>`;
@@ -1053,7 +1136,8 @@
                         </div>
 
                         <div id="orion-orb-total" class="orb-total"></div>
-                        ${desktopOnlyNote ? `<div id="orion-desktop-only" class="orb-total" style="display: block; color: var(--text-muted);">${esc(desktopOnlyNote)}</div>` : ""}
+                        ${desktopNotice}
+                        ${unsupportedNotice}
 
                         <div class="picker-actions">
                             <button type="button" class="quest-pick-btn deselect" id="select-all-btn">DESELECT ALL</button>
@@ -1164,12 +1248,34 @@
                     });
                 });
 
-                // apply layout lock and sync initial button states
+                // Refresh only display data; no requests and no card rebuild. The local check
+                // also recovers when the user or premium module hydrates after opening.
+                const rewardsById = new Map(items.filter(item => item.orbReward)
+                    .map(item => [String(item.id), item.orbReward]));
+                const refreshOrbRewards = () => {
+                    if (closed) return;
+                    const next = canUseMoreQuestOrbs();
+                    if (next === boosted) return;
+                    boosted = next;
+                    for (const cb of form.querySelectorAll('.quest-pick input[type="checkbox"]')) {
+                        const reward = rewardsById.get(cb.value);
+                        if (!reward) continue;
+                        const card = cb.closest(".quest-pick");
+                        card.setAttribute("data-orbs", String(orbPayout(reward, boosted)));
+                        const label = card.querySelector(".picker-reward");
+                        if (label) label.textContent = fmtOrbs(reward, boosted);
+                    }
+                    syncUI();
+                };
+
+                // Apply layout lock and sync initial button states.
                 body.classList.add("picker-mode");
                 syncUI();
+                if (rewardsById.size) rewardTimer = setInterval(refreshOrbRewards, 1000);
 
                 readOrbBalance()
                     .then(balance => {
+                        if (closed) return;
                         if (balance === null) {
                             Logger.log("[System] Discord sent no Orb balance, so the picker shows none.", "warn");
                             return;
@@ -1177,7 +1283,9 @@
                         balanceText = `${balance} Orbs on the account`;
                         syncUI();
                     })
-                    .catch(e => Logger.log(`[System] Could not read the Orb balance: ${e?.message ?? e}`, "warn"));
+                    .catch(e => {
+                        if (!closed) Logger.log(`[System] Could not read the Orb balance: ${e?.message ?? e}`, "warn");
+                    });
             });
         }
     };
@@ -2548,8 +2656,9 @@
                     ChanStore: W.findStore("ChannelStore"),
                     GuildChanStore: W.findStore("GuildChannelStore"),
                     UserStore: W.findStore("UserStore"),
+                    FindUserStore: () => W.findStore("UserStore"),
                     OrbStore: W.findStore("VirtualCurrencyStore"),
-                    Premium: W.findByProps("canUseMoreQuestOrbs", "canUseShopDiscounts"),
+                    FindPremium: () => W.find(isPremiumFeatureModule),
                     Dispatcher: W.Common?.FluxDispatcher || W.findByProps("dispatch", "subscribe", "flushWaitQueue"),
                     API: W.Common?.RestAPI || W.findByProps("get", "post", "del"),
                     Router: routerModule,
@@ -2592,8 +2701,8 @@
 
             // real Flux stores have constructor.displayName set to their class name
             // fakes have displayName "Object". This check never triggers Proxy traps.
-            function findStore(storeName) {
-                for (const m of modules) {
+            function findStore(storeName, source = modules) {
+                for (const m of source) {
                     try {
                         const exp = m?.exports;
                         if (!exp || typeof exp !== "object") continue;
@@ -2668,24 +2777,6 @@
                 return undefined;
             }
 
-            // Discord's premium feature checks sit on one plain object of named functions.
-            // Two of them together are specific enough; nothing else exports both.
-            function findPremiumFeatures() {
-                for (const m of modules) {
-                    try {
-                        const exp = m?.exports;
-                        if (!exp || typeof exp !== "object") continue;
-                        for (const prop of [exp, ...Object.values(exp)]) {
-                            if (prop && typeof prop.canUseMoreQuestOrbs === "function"
-                                && typeof prop.canUseShopDiscounts === "function") {
-                                return prop;
-                            }
-                        }
-                    } catch { }
-                }
-                return undefined;
-            }
-
             Mods = {
                 QuestStore: findStore("QuestStore"),
                 RunStore: findStore("RunningGameStore"),
@@ -2693,8 +2784,9 @@
                 ChanStore: findStore("ChannelStore"),
                 GuildChanStore: findStore("GuildChannelStore"),
                 UserStore: findStore("UserStore"),
+                FindUserStore: () => findStore("UserStore", Object.values(req.c)),
                 OrbStore: findStore("VirtualCurrencyStore"),
-                Premium: findPremiumFeatures(),
+                FindPremium: () => findPremiumFeatures(req.c),
                 Dispatcher: findDispatcher(),
                 API: findAPI(),
                 Router: findRouter(),
