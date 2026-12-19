@@ -619,6 +619,9 @@
                 .native-toggle:checked::after { transform: translateX(20px); }
 
                 .orb-total { display: none; padding-top: 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: #5865F2; text-align: center; flex-shrink: 0; }
+                .picker-exclusions { color: var(--text-muted); font-size: 11px; padding-top: 8px; flex-shrink: 0; }
+                .picker-exclusions summary { cursor: pointer; }
+                .picker-exclusions ul { max-height: 100px; overflow-y: auto; margin: 6px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
                 .picker-actions { display: flex; gap: 10px; padding-top: 12px; flex-shrink: 0; }
                 .quest-pick-btn { flex: 1; padding: 10px; border: 1px solid; border-radius: var(--radius-sm, 8px); font-size: 13px; font-weight: 700; cursor: pointer; transition: 0.2s; display: flex; align-items: center; justify-content: center; gap: 6px; font-family: inherit; color: #fff;}
                 .quest-pick-btn.start { background-color: var(--control-connected-background-default); border-color: var(--control-connected-border-default); }
@@ -990,6 +993,7 @@
 
                 const items = [];
                 const desktopOnly = [];
+                const unsupported = [];
                 const rewardTypes = new Map();
                 const questTypes = new Set();
                 // One verdict for the whole list, refreshed while the picker is open.
@@ -1000,10 +1004,18 @@
 
                 quests.forEach(q => {
                     const cfg = selectTaskConfig(q.config);
-                    if (!cfg?.tasks) return;
-
-                    const typeData = Tasks.detectType(cfg, q.config?.application?.id);
-                    if (!typeData) return;
+                    const hasTaskConfig = !!cfg?.tasks && typeof cfg.tasks === "object";
+                    const typeData = cfg?.tasks ? Tasks.detectType(cfg, q.config?.application?.id) : null;
+                    if (!typeData) {
+                        unsupported.push(questBlocker({
+                            name: q.config?.messages?.questName ?? q.id,
+                            hasTaskConfig,
+                            keys: hasTaskConfig ? taskKeys(cfg.tasks) : [],
+                            typeData,
+                            isDesktop: SYS.IS_DESKTOP
+                        }));
+                        return;
+                    }
                     // Desktop-only quests (play/stream) cannot run off the official desktop app. They used
                     // to vanish from the list without a word, which read as Orion not seeing them (#113).
                     if (!SYS.IS_DESKTOP && (typeData.type === "GAME" || typeData.type === "STREAM")) {
@@ -1049,8 +1061,31 @@
                     ? `${desktopOnly.length} game or stream quest(s) hidden, they need the official Discord desktop app`
                     : "";
                 if (desktopOnlyNote) Logger.log(`[Picker] ${desktopOnlyNote}: ${desktopOnly.join(", ")}.`, "warn");
+                for (const reason of unsupported) Logger.log(`[Picker] ${reason}`, "warn");
 
-                if (!items.length) return closePicker({ selectedQuests: new Set(), autoEnroll: false, autoClaim: false, playSound: false });
+                const unsupportedNotice = unsupported.length ? `
+                    <details class="picker-exclusions">
+                        <summary>${unsupported.length} unsupported quest(s) hidden</summary>
+                        <ul>${unsupported.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>
+                    </details>` : "";
+                const desktopNotice = desktopOnlyNote ? `<div id="orion-desktop-only" class="orb-total" style="display: block; color: var(--text-muted);">${esc(desktopOnlyNote)}</div>` : "";
+
+                // Keep the explanation visible when every quest was excluded, rather than
+                // immediately closing a picker that never showed why its list was empty.
+                if (!items.length) {
+                    const empty = () => closePicker({ selectedQuests: new Set(), autoEnroll: false, autoClaim: false, playSound: false });
+                    if (!unsupported.length && !desktopOnly.length) return empty();
+                    body.innerHTML = `
+                        <div id="orion-picker-form">
+                            <div class="picker-section-title">No supported quests available</div>
+                            ${desktopNotice}
+                            ${unsupportedNotice}
+                            <div class="picker-actions"><button type="button" id="orion-picker-close" class="quest-pick-btn deselect">CLOSE</button></div>
+                        </div>`;
+                    body.classList.add("picker-mode");
+                    document.getElementById("orion-picker-close").onclick = empty;
+                    return;
+                }
 
                 const buildCard = q => `
                     <label class="quest-pick" data-rt="${q.rewardType}" data-qt="${q.type}" data-orbs="${q.orbs}" style="border-left-color: ${q.color};">
@@ -1101,7 +1136,8 @@
                         </div>
 
                         <div id="orion-orb-total" class="orb-total"></div>
-                        ${desktopOnlyNote ? `<div id="orion-desktop-only" class="orb-total" style="display: block; color: var(--text-muted);">${esc(desktopOnlyNote)}</div>` : ""}
+                        ${desktopNotice}
+                        ${unsupportedNotice}
 
                         <div class="picker-actions">
                             <button type="button" class="quest-pick-btn deselect" id="select-all-btn">DESELECT ALL</button>

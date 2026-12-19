@@ -168,6 +168,7 @@ Bug reports, PRs and docs all welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) has 
 
 ### Unreleased
 
+- The quest picker now explains unsupported quest exclusions, including console-only quests, and keeps the explanation visible when there are no selectable quests.
 - Fixed Orb reward display when the premium module becomes available late or a localization proxy is mistaken for it. The userscript picker refreshes its displayed Orb amounts and selected total when eligibility changes, without rebuilding cards or sending additional requests. Both clients still use Discord's own eligibility and reward amounts.
 
 ### v4.11.7
