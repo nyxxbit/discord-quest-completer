@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how Orion is structured internally. It is intended for contributors and the curious, not as a user guide. Last reviewed against `index.js` **v4.11.7**.
+This document describes how Orion is structured internally. It is intended for contributors and the curious, not as a user guide. Last reviewed against `index.js` **v4.11.8**.
 
 ## High-level overview
 
@@ -225,6 +225,7 @@ Every long-running subscription (Dispatcher events, safety timers, patched store
 All already in code, not proposals:
 
 - **JIT enrollment** (v4.4): quests enrolled one at a time right before execution. Both engines can turn it off (`autoEnroll`), which leaves quests you have not accepted untouched and pending until you accept them in Discord yourself.
+- **Enrollment block**: when Discord stops accepting new quests on an account, the quest list carries `quest_enrollment_blocked_until`. It covers accepting and nothing else, accepted quests keep earning credit through it, so both engines read it on every scan, keep running what is accepted, leave the rest alone and report the date.
 - **Randomized intervals**: every polling/heartbeat loop uses `rnd(min,max)` ranges.
 - **Realistic PIDs** for injected games (multiples of 4).
 - **Natural video timestamps**: 6-decimal float seconds, cadence `rnd(7000,9500)`ms, which is Discord's own player loop rather than a faster one.
@@ -243,7 +244,7 @@ All already in code, not proposals:
 ## Compatibility
 
 - **Discord Desktop** (Stable, PTB, Canary), on the Electron client. Stable needs Vencord for store discovery (issue #20).
-- **Phoenix**: not supported. Discord's native Rust client has no `app.asar` for Vencord to patch and no JavaScript to hook. The launcher picks the client from `distribution` in `%LOCALAPPDATA%\Discord*\launcher_settings.toml`, which is what the installers read before patching, because a patched `app-*` folder can still sit beside Phoenix.
+- **Phoenix**: not supported. Discord's native Rust client has no `app.asar` for Vencord to patch and no JavaScript to hook. The launcher picks the client from `distribution` in `%LOCALAPPDATA%\Discord*\launcher_settings.toml`, and a patched `app-*` folder can still sit beside Phoenix, so an install only counts once that key is back on `app`. Vencord's installer does that for the devbuild, `INSTALL.cmd` does it for the bundle, and Vencord's `BlockPhoenix` plugin keeps it there.
 - **Browsers / script-injection mobile browsers**: web-compatible quests only; `GAME`/`STREAM` are filtered out via `SYS.IS_DESKTOP`.
 - **Vesktop / Equibop**: treated like a browser for `GAME`/`STREAM`. The plugin gates on `IS_DISCORD_DESKTOP` alone, because Discord answers a Vesktop session's `PLAY_ON_DESKTOP` heartbeat with 401, code 40001 (#103), even though the running-game spoof installs fine there.
 - **ACHIEVEMENT bypass on Desktop**: needs the relay or the Vencord plugin (CSP can't be escaped from the renderer alone). On web Discord the direct fetch works.

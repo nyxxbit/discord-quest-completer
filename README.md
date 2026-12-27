@@ -1,6 +1,6 @@
 # Orion
 
-[![Version](https://img.shields.io/badge/v4.11.7-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://github.com/nyxxbit/discord-quest-completer/releases/latest)
+[![Version](https://img.shields.io/badge/v4.11.8-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://github.com/nyxxbit/discord-quest-completer/releases/latest)
 [![Stars](https://img.shields.io/github/stars/nyxxbit/discord-quest-completer?style=for-the-badge&color=faa61a)](https://github.com/nyxxbit/discord-quest-completer/stargazers)
 [![License](https://img.shields.io/badge/MIT-green?style=for-the-badge)](LICENSE)
 
@@ -26,7 +26,7 @@ Two ways to run it. A single userscript you paste into DevTools, or a Vencord pl
 > **The achievement bypass is the riskiest part of this tool, by a distance.** To complete an `ACHIEVEMENT_IN_ACTIVITY` quest it runs a real OAuth2 authorization against the quest's application on your account (scopes `identify applications.commands applications.entitlements`), mints a proxy ticket, posts forged progress to the activity backend on `discordsays.com`, then revokes the grant it created. That is forging progress with your logged-in account, which is precisely the behaviour being enforced against. It asks before every authorization: the userscript shows a confirm dialog, the plugin keeps it behind a setting that is off until you turn it on. What goes to `discordsays.com` is the app's OAuth code, the proxy ticket, and a progress number. Never your token, email, or password. If you would mind losing the account, don't run this on it.
 
 > [!IMPORTANT]
-> **Orion does not run on Phoenix**, the native Rust client Discord started moving people to in December 2026. There is no Electron in it for Vencord to patch and no JavaScript console to paste the userscript into, so none of the downloads below work there. To keep using Orion, switch back to the previous client: in Discord, open User Settings, search for Phoenix, and switch back. If you use one of the installers, run it again afterwards, since the switch can bring back a Discord without Vencord in it. Support for Phoenix is being discussed in [#114](https://github.com/nyxxbit/discord-quest-completer/issues/114).
+> **Orion does not run on Phoenix**, the native Rust client Discord started moving people to in December 2026. There is no Electron in it for Vencord to patch and no JavaScript console to paste the userscript into, so none of the downloads below work there. To keep using Orion, run one of the installers: they patch the classic app and switch Discord back to it. If one says the classic app is gone, switch back in Discord first (User Settings, search for Phoenix) and run it again. Userscript users switch back the same way. Phoenix support is being built inside Orion, in [#114](https://github.com/nyxxbit/discord-quest-completer/issues/114).
 
 ## Which download you want
 
@@ -45,7 +45,7 @@ If you already build Vencord yourself, skip the installers and see [`docs/VENCOR
 
 ## Quick start, userscript
 
-1. Open Discord on the previous client, not Phoenix (see the note above). Canary used to be the easy pick here because its console is on by default, but it now opens Phoenix. On Stable, enable the console first (below) and have Vencord installed, since vanilla Stable hides the modules the userscript needs ([Compatibility](#compatibility)).
+1. Open Discord on the classic app, not Phoenix (see the note above). Canary used to be the easy pick here because its console is on by default, but it now opens Phoenix. On Stable, enable the console first (below) and have Vencord installed, since vanilla Stable hides the modules the userscript needs ([Compatibility](#compatibility)).
 2. `Ctrl + Shift + I`, Console tab.
 3. Paste [`index.js`](index.js) and press Enter.
 
@@ -120,6 +120,7 @@ The plugin has the same options as real settings, plus auto-start, per-type conc
 |---|---|
 | 429 or 5xx | Exponential backoff and re-queue, up to 3 retries. Global and per-endpoint limits are tracked separately. |
 | 404 or 403 on enroll | Quest goes on a skip list and the run continues. |
+| Discord stops accepting new quests on the account for a while | The quests you already accepted keep running. The rest wait, and the log says how many and until when. |
 | A quest this client cannot drive | Named in the log with the task keys it offered, then skipped for the rest of the run rather than picked up again on the next cycle. |
 | 5 consecutive failures on one task | That task is abandoned, the rest keep going. |
 | A game quest gets nothing from Discord for 90s | Aborted with a reason, instead of sitting there until the timeout. A beat that Discord tried and failed is not silence: it resets the wait, and five in a row is what gives up. |
@@ -131,9 +132,9 @@ Stopping is meant to leave nothing behind. The patched store methods are restore
 
 ## Compatibility
 
-Vanilla Discord **Stable** is only partly usable. A Stable build changed the webpack runtime so `webpackChunkdiscord_app.push` stopped exposing the live module cache after boot, which the userscript needs ([#20](https://github.com/nyxxbit/discord-quest-completer/issues/20)). Three ways around it: run the userscript with Vencord installed and it uses Vencord's Webpack API instead, install the plugin, or use Canary or PTB, where the native path still works as long as they are running the previous client and not Phoenix.
+Vanilla Discord **Stable** is only partly usable. A Stable build changed the webpack runtime so `webpackChunkdiscord_app.push` stopped exposing the live module cache after boot, which the userscript needs ([#20](https://github.com/nyxxbit/discord-quest-completer/issues/20)). Three ways around it: run the userscript with Vencord installed and it uses Vencord's Webpack API instead, install the plugin, or use Canary or PTB, where the native path still works as long as they are running the classic app and not Phoenix.
 
-**Phoenix**, Discord's native Rust client, runs none of this: no Vencord, no userscript, no plugin. The installers check for it and stop with a message instead of patching a client Discord will not open. See the note at the top for switching back.
+**Phoenix**, Discord's native Rust client, runs none of this: no Vencord, no userscript, no plugin. The installers switch Discord back to the classic app when it is still there to patch, and stop with a message when it isn't. See the note at the top.
 
 In a browser or on mobile through a script-injection extension, video and activity quests work. Game and stream quests are filtered out, because they require the desktop client to exist at all. The same goes for Vesktop and forks of it such as Equibop: they can fake the running game, but Discord answers their game heartbeats with 401, code 40001, so the plugin leaves those quests out there too ([#103](https://github.com/nyxxbit/discord-quest-completer/issues/103)).
 
@@ -171,10 +172,12 @@ Bug reports, PRs and docs all welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) has 
 
 ## Changelog
 
-### Unreleased
-
-- The quest picker now explains unsupported quest exclusions, including console-only quests, and keeps the explanation visible when there are no selectable quests.
-- Fixed Orb reward display when the premium module becomes available late or a localization proxy is mistaken for it. The userscript picker refreshes its displayed Orb amounts and selected total when eligibility changes, without rebuilding cards or sending additional requests. Both clients still use Discord's own eligibility and reward amounts.
+### v4.11.8
+- **Quests you already accepted keep running when Discord stops accepting new ones.** Discord can refuse new enrollments on an account for a while. Orion has read that date since v4.10.0 and took it as a reason to stop everything, so quests that were halfway done got dropped. Measured on a live account, the block covers accepting and nothing else: a video and a game accepted before it kept earning credit and completed on the server. Both engines now run what is already accepted, leave the rest for later, and say how many are waiting and until when. On that account the block came right after the third completion within a day, set to lift 24 hours after the first of them. For companion plugins, `system.enrollment_blocked` is now a warning, since the run goes on.
+- **The installers bring Discord back from Phoenix.** [@dadodasyra](https://github.com/dadodasyra) raised Phoenix in [#114](https://github.com/nyxxbit/discord-quest-completer/issues/114). Discord is moving people to that native client, no mod loads in it, and the classic app often stays on disk beside it, patched, so an installer could report success for a Discord that never runs Orion. The bundle now switches the launcher back to the classic app it installed into and says so, the same edit Vencord's own installer makes and the one the devbuild gets from it. With no classic app left to patch, both stop and say how to get it back. Checked on a live Canary set to open Phoenix.
+- **The bundle ships Vencord 1.15.23.** It brings Vencord's own guard against being moved to Phoenix again, on by default and called Block Discord Phoenix in Vencord's settings, plus its fixes since early November.
+- **The userscript picker says why a quest is missing, and shows what Nitro pays.** Reported by [@Momomo79](https://github.com/Momomo79) in [#116](https://github.com/nyxxbit/discord-quest-completer/issues/116) and fixed by [@Herzchens](https://github.com/Herzchens) in [#117](https://github.com/nyxxbit/discord-quest-completer/pull/117). Quests Orion can't run were left out without a word, console-only ones like the one [@rawdez](https://github.com/rawdez) asked about in [#118](https://github.com/nyxxbit/discord-quest-completer/issues/118) among them. The picker now counts them with the reason and the log names them, even when nothing is left to pick. Orb amounts showed the base value on Nitro accounts, 700 where Discord pays 840, because the picker looked for Discord's premium module once, before it had loaded, and could mistake a translation proxy for it. It keeps looking now, and the amounts and the total update in place.
+- **Companion plugins can exclude quests per account.** [#111](https://github.com/nyxxbit/discord-quest-completer/pull/111) from [@Herzchens](https://github.com/Herzchens), closing [#108](https://github.com/nyxxbit/discord-quest-completer/issues/108). `setExcludedQuests(accountId, questIds)` keeps those quests out of selection and resume, which pausing them could not do because a manual resume overrides a pause. It applies mid-run. On a live client, excluding a running game took its fake process down and freed the slot, lifting an exclusion started the quest on the next scan, and a call carrying another account's id was refused.
 
 ### v4.11.7
 - **A quest accepted during a run starts as soon as its lane has room.** Reported and fixed by [@Herzchens](https://github.com/Herzchens) in [#109](https://github.com/nyxxbit/discord-quest-completer/issues/109) and [#110](https://github.com/nyxxbit/discord-quest-completer/pull/110). The scheduler waited for the whole batch it had started to settle before it read the quest list again, so a game quest accepted while another was running sat idle until that one finished, up to fifteen minutes, with a slot free the whole time. Each lane now keeps its own queue and the cycle keeps scanning while workers run, so new work fills an idle slot on the next scan, and queued work is checked against the store again before it starts. A scan that finds nothing new logs at debug, so a long run does not fill the console with empty cycles. Checked A/B on a live client with the game limit at 2 and one game quest running: v4.11.6 left a second quest that appeared mid-run untouched for 80 seconds with the slot free; this build accepted and started it 6.7 seconds after it appeared, and both earned credit side by side.
