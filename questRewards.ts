@@ -8,6 +8,21 @@
  * Pure helpers for the Orb payout Discord attaches to a quest's rewardsConfig.
  */
 
+// Reject localization proxies before reading named properties. Webpack exports may use
+// getters, so require own properties but allow their values to be resolved normally.
+export function isPremiumFeatureModule(candidate: any): boolean {
+    try {
+        return candidate != null
+            && candidate[Symbol.toStringTag] !== "IntlMessagesProxy"
+            && Object.hasOwn(candidate, "canUseMoreQuestOrbs")
+            && Object.hasOwn(candidate, "canUseShopDiscounts")
+            && typeof candidate.canUseMoreQuestOrbs === "function"
+            && typeof candidate.canUseShopDiscounts === "function";
+    } catch {
+        return false;
+    }
+}
+
 export interface OrbReward {
     /** orbQuantity, summed over every reward entry that carries one. */
     orbs: number;

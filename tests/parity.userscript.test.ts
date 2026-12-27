@@ -27,7 +27,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { isQuestExpired, recordOutcome as tsRecordOutcome, summarizeRun as tsSummarizeRun } from "../questConfig";
-import { questOrbReward } from "../questRewards";
+import { isPremiumFeatureModule, questOrbReward } from "../questRewards";
 import { createSchedulerLane, type SchedulerLaneOptions } from "../schedulerLane";
 import type { QuestOutcome } from "../types";
 
@@ -73,7 +73,11 @@ function body(name: string): string {
 // it comes back as a factory that takes the Mods to run against.
 const modPath = join(mkdtempSync(join(tmpdir(), "orion-parity-")), "helpers.cjs");
 writeFileSync(modPath, [
+    `const isPremiumFeatureModule = ${body("isPremiumFeatureModule")};`,
+    `const findPremiumFeatures = ${body("findPremiumFeatures")};`,
     "module.exports = {",
+    "    isPremiumFeatureModule, findPremiumFeatures,",
+    `    eligibilityWith: Mods => (${body("canUseMoreQuestOrbs")}),`,
     `    notExpiredWith: Mods => (${body("notExpired")}),`,
     `    orbReward: ${body("orbReward")},`,
     `    recordOutcome: ${body("recordOutcome")},`,
@@ -84,6 +88,9 @@ writeFileSync(modPath, [
 ].join("\n"));
 
 const us = createRequire(import.meta.url)(modPath) as {
+    isPremiumFeatureModule: typeof isPremiumFeatureModule;
+    findPremiumFeatures: (cache: Record<string, any>) => any;
+    eligibilityWith: (mods: any) => () => boolean;
     createSchedulerLane: typeof createSchedulerLane;
     notExpiredWith: (mods: { QuestStore: any; }) => (q: any) => boolean;
     orbReward: (config: any) => { orbs: number; premium: number; } | null;
@@ -140,6 +147,73 @@ test("orbReward agrees with questOrbReward on every reward shape", () => {
         assert.equal(mine!.orbs, ts.orbs, `orbs differ for ${JSON.stringify(config)}`);
         assert.equal(mine!.premium, ts.premiumOrbs, `premium differs for ${JSON.stringify(config)}`);
     }
+});
+
+// ---- premium reward display ---------------------------------------------------------------
+test("premium module detection rejects translation proxies without reading message keys", () => {
+    let reads = 0;
+    const messages = new Proxy({}, {
+        get(_target, key) {
+            if (typeof key === "symbol") return undefined;
+            reads++;
+            return () => "translation";
+        }
+    });
+    const tagged = {
+        [Symbol.toStringTag]: "IntlMessagesProxy",
+        canUseMoreQuestOrbs: () => "translation",
+        canUseShopDiscounts: () => "translation",
+    };
+    const native = {
+        get canUseMoreQuestOrbs() { return () => true; },
+        canUseShopDiscounts: () => true,
+    };
+    for (const check of [isPremiumFeatureModule, us.isPremiumFeatureModule]) {
+        assert.equal(check(messages), false);
+        assert.equal(check(tagged), false);
+        assert.equal(check(native), true);
+        assert.equal(check({ canUseMoreQuestOrbs: true, canUseShopDiscounts: true }), false);
+    }
+    assert.equal(us.findPremiumFeatures({ a: { exports: { messages, tagged } }, b: { exports: { native } } }), native);
+    assert.equal(reads, 0);
+});
+
+test("userscript reward display retries a late module and preserves explicit ineligibility", () => {
+    const user = { premiumType: 2 };
+    let eligible = true;
+    const cache: Record<string, any> = {};
+    let lookups = 0;
+    const Mods = {
+        UserStore: { getCurrentUser: () => user },
+        FindPremium: () => { lookups++; return us.findPremiumFeatures(cache); },
+    };
+    const eligibility = us.eligibilityWith(Mods);
+    assert.equal(eligibility(), false);
+    cache.premium = { exports: { canUseMoreQuestOrbs: () => eligible, canUseShopDiscounts: () => true } };
+    assert.equal(eligibility(), true);
+    eligible = false;
+    assert.equal(eligibility(), false);
+    assert.equal(lookups, 2);
+});
+
+test("userscript reward display retries after a failed premium check", () => {
+    let ready = false;
+    const native = {
+        canUseMoreQuestOrbs: () => {
+            if (!ready) throw Error("not ready");
+            return true;
+        },
+        canUseShopDiscounts: () => true,
+    };
+    let lookups = 0;
+    const eligibility = us.eligibilityWith({
+        UserStore: { getCurrentUser: () => ({}) },
+        FindPremium: () => { lookups++; return native; },
+    });
+    assert.equal(eligibility(), false);
+    ready = true;
+    assert.equal(eligibility(), true);
+    assert.equal(lookups, 2);
 });
 
 // ---- recordOutcome + summarizeRun <-> the .ts -------------------------------------------------

@@ -12,7 +12,7 @@
 
 import { SettingsStore } from "@api/Settings";
 import { Logger } from "@utils/Logger";
-import { findByProps, findStore } from "@webpack";
+import { find, findByProps, findStore } from "@webpack";
 import { FluxDispatcher, RestAPI } from "@webpack/common";
 
 import { isConfirmedDifferentAccount } from "./accountIdentity";
@@ -20,7 +20,7 @@ import { COMPANION_EVENT_CODES, companionFailure, emitCompanionEvent } from "./c
 import { setAchievementBypassHook, setOrbQuestsOnlyHook } from "./hooks";
 import { Patcher } from "./patcher";
 import { questBlocker, recordOutcome, selectQuestTaskConfig, summarizeRun, summarizeSharedGameQuests, taskEntries } from "./questConfig";
-import { orbBalance, questOrbReward } from "./questRewards";
+import { isPremiumFeatureModule, orbBalance, questOrbReward } from "./questRewards";
 import { createSchedulerLane, type ScheduledTask } from "./schedulerLane";
 import { type SchedulerLane, schedulerLaneForTaskType, schedulerMetadata, type SchedulerSnapshot, type SchedulerTaskView } from "./schedulerMetadata";
 import { settings } from "./settings";
@@ -225,12 +225,18 @@ export function getVirtualCurrencyStore(): any {
  */
 export function canUseMoreQuestOrbs(): boolean {
     try {
-        if (!premiumFeatures) premiumFeatures = findByProps("canUseMoreQuestOrbs", "canUseShopDiscounts");
         const user = getUserStore()?.getCurrentUser?.();
-        return user != null && premiumFeatures?.canUseMoreQuestOrbs?.(user) === true;
-    } catch {
-        return false;
-    }
+        if (!user) return false;
+        if (!premiumFeatures) premiumFeatures = find(isPremiumFeatureModule);
+        if (!isPremiumFeatureModule(premiumFeatures)) {
+            premiumFeatures = null;
+            return false;
+        }
+        const result = premiumFeatures.canUseMoreQuestOrbs(user);
+        if (typeof result === "boolean") return result;
+    } catch { }
+    premiumFeatures = null;
+    return false;
 }
 
 /**
