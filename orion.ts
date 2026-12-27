@@ -227,7 +227,7 @@ export function canUseMoreQuestOrbs(): boolean {
     try {
         const user = getUserStore()?.getCurrentUser?.();
         if (!user) return false;
-        if (!premiumFeatures) premiumFeatures = find(isPremiumFeatureModule);
+        if (!premiumFeatures) premiumFeatures = find(isPremiumFeatureModule, { isIndirect: true });
         if (!isPremiumFeatureModule(premiumFeatures)) {
             premiumFeatures = null;
             return false;

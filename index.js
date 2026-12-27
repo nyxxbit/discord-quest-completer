@@ -2658,7 +2658,7 @@
                     UserStore: W.findStore("UserStore"),
                     FindUserStore: () => W.findStore("UserStore"),
                     OrbStore: W.findStore("VirtualCurrencyStore"),
-                    FindPremium: () => W.find(isPremiumFeatureModule),
+                    FindPremium: () => W.find(isPremiumFeatureModule, { isIndirect: true }), // a miss is retried every second, so keep it quiet
                     Dispatcher: W.Common?.FluxDispatcher || W.findByProps("dispatch", "subscribe", "flushWaitQueue"),
                     API: W.Common?.RestAPI || W.findByProps("get", "post", "del"),
                     Router: routerModule,
