@@ -60,6 +60,15 @@ try {
     (Get-Item (Split-Path $oldResources -Parent)).LastWriteTime = (Get-Date).AddMinutes(10)
     (Get-Item (Split-Path $newResources -Parent)).LastWriteTime = (Get-Date).AddMinutes(-10)
     Assert-Equal (Select-VencordDiscordResourcesPath -DiscordRoot $discordRoot) $newResources 'Verification must select the same app-* target rule as Vencord Installer.'
+
+    # A patched app-* folder can outlive the switch to Phoenix, so only the launcher's own
+    # settings file answers which client actually opens.
+    $launcherSettings = Join-Path $discordRoot 'launcher_settings.toml'
+    Assert-False (Test-DiscordOnPhoenix -Branch 'canary' -LocalAppData $temp) 'A Discord without launcher settings must not be reported as Phoenix.'
+    Set-Content -LiteralPath $launcherSettings -Value 'distribution = "app"' -Encoding ASCII
+    Assert-False (Test-DiscordOnPhoenix -Branch 'canary' -LocalAppData $temp) 'An Electron distribution must not be reported as Phoenix.'
+    Set-Content -LiteralPath $launcherSettings -Value 'distribution = "phoenix"' -Encoding ASCII
+    Assert-True (Test-DiscordOnPhoenix -Branch 'canary' -LocalAppData $temp) 'A Phoenix distribution must be detected even while a patched app-* folder is still there.'
 } finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) ("orion-health-stamp-test-" + [guid]::NewGuid().ToString('N'))
@@ -282,6 +291,8 @@ exit /b 0
     $sharedPatcher = [IO.Path]::GetFullPath((Join-Path $vencordDist 'patcher.js'))
     $serializedSharedPatcher = $sharedPatcher.Replace('\', '\\')
     Set-Content -LiteralPath (Join-Path $canaryResources 'app.asar') -Value ("require(`"$serializedSharedPatcher`")") -Encoding UTF8
+    $canaryLauncherSettings = Join-Path $local 'DiscordCanary\launcher_settings.toml'
+    Set-Content -LiteralPath $canaryLauncherSettings -Value 'distribution = "app"' -Encoding ASCII
 
     $env:APPDATA = $roaming
     $env:LOCALAPPDATA = $local
@@ -302,6 +313,20 @@ exit /b 0
     $backupDist = Join-Path $roaming 'Vencord\dist.orion-backup'
     Assert-Equal ((Get-Content -LiteralPath (Join-Path $backupDist 'patcher.js') -Raw).Trim()) 'official-patcher' 'Bundle installer must preserve the original patcher in its recovery backup.'
     Assert-Equal ((Get-Content -LiteralPath (Join-Path $backupDist 'renderer.js') -Raw).Trim()) 'official-renderer' 'Bundle installer must preserve the original renderer in its recovery backup.'
+
+    # Same patched Canary, now set to open Phoenix: copying the dist would report success for a
+    # client that never loads it.
+    Set-Content -LiteralPath $canaryLauncherSettings -Value 'distribution = "phoenix"' -Encoding ASCII
+    $env:ORION_TEST_RUNNING_DiscordCanary = '1'
+    $distBefore = Get-Content -LiteralPath (Join-Path $vencordDist 'patcher.js') -Raw
+    Push-Location $bundleCopy
+    try {
+        $phoenixOutput = (& cmd.exe /d /c '.\INSTALL.cmd <nul 2>&1' | Out-String)
+        $phoenixExit = $LASTEXITCODE
+    } finally { Pop-Location }
+    Assert-Equal $phoenixExit 1 'Bundle INSTALL.cmd must refuse a Discord set to open Phoenix.'
+    Assert-True ($phoenixOutput.Contains('Phoenix') -and $phoenixOutput.Contains('switch back')) 'Bundle INSTALL.cmd must say Phoenix is why, and how to leave it.'
+    Assert-Equal (Get-Content -LiteralPath (Join-Path $vencordDist 'patcher.js') -Raw) $distBefore 'Bundle INSTALL.cmd must not touch the Vencord dist when it refuses Phoenix.'
 } finally {
     $env:APPDATA = $oldAppData
     $env:LOCALAPPDATA = $oldLocalAppData
@@ -333,6 +358,7 @@ Assert-True ($helperText -match 'Restore-VencordAppAsar') 'Shared helper must ex
 Assert-True ($helperText -match 'Write-OrionVencordHealthStamp') 'Managed Vencord builds must persist a runtime health stamp after semantic verification.'
 Assert-True ($helperText -match 'Test-OrionVencordDistHealthy') 'Transactional rollback must require a previously stamped healthy dist.'
 Assert-True ($helperText -match 'Get-FileHash[^\r\n]*SHA256') 'The Vencord health stamp must bind the runtime files with SHA-256 hashes.'
+Assert-True ($install -match 'Test-DiscordOnPhoenix') 'Install must stop before building when the target Discord opens Phoenix.'
 Assert-True ($install -match 'Get-DiscordReopenSet') 'Install must derive its reopen set from the patched target plus previously running clients.'
 Assert-True ($install -match 'Test-AppAsarPointsToPatcher') 'Install verification must use the exact OrionVencord patcher path.'
 Assert-False ($install -match "-like '\*OrionVencord\*'") 'Install verification must not use a loose OrionVencord substring.'

@@ -242,7 +242,8 @@ All already in code, not proposals:
 
 ## Compatibility
 
-- **Discord Desktop** (Stable, PTB, Canary). Stable needs Vencord for store discovery (issue #20).
+- **Discord Desktop** (Stable, PTB, Canary), on the Electron client. Stable needs Vencord for store discovery (issue #20).
+- **Phoenix**: not supported. Discord's native Rust client has no `app.asar` for Vencord to patch and no JavaScript to hook. The launcher picks the client from `distribution` in `%LOCALAPPDATA%\Discord*\launcher_settings.toml`, which is what the installers read before patching, because a patched `app-*` folder can still sit beside Phoenix.
 - **Browsers / script-injection mobile browsers**: web-compatible quests only; `GAME`/`STREAM` are filtered out via `SYS.IS_DESKTOP`.
 - **Vesktop / Equibop**: treated like a browser for `GAME`/`STREAM`. The plugin gates on `IS_DISCORD_DESKTOP` alone, because Discord answers a Vesktop session's `PLAY_ON_DESKTOP` heartbeat with 401, code 40001 (#103), even though the running-game spoof installs fine there.
 - **ACHIEVEMENT bypass on Desktop**: needs the relay or the Vencord plugin (CSP can't be escaped from the renderer alone). On web Discord the direct fetch works.

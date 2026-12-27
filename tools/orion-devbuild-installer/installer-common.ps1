@@ -27,6 +27,21 @@ function Get-DiscordRoot {
     return Join-Path $LocalAppData $info.Directory
 }
 
+$script:DiscordPhoenixMessage = 'Discord is set to open Phoenix, its new native client, and no client mod loads there, Vencord and Orion included. In Discord, open User Settings, search for Phoenix, switch back to the previous client, then run this again.'
+
+function Test-DiscordOnPhoenix {
+    param(
+        [Parameter(Mandatory)][string]$Branch,
+        [string]$LocalAppData = $env:LOCALAPPDATA
+    )
+
+    # The launcher picks the client from this file, so it answers which one the user gets even
+    # when a patched app-* folder from the Electron client is still sitting next to Phoenix.
+    $settings = Join-Path (Get-DiscordRoot -Branch $Branch -LocalAppData $LocalAppData) 'launcher_settings.toml'
+    if (-not (Test-Path -LiteralPath $settings -PathType Leaf)) { return $false }
+    return (Get-Content -LiteralPath $settings -Raw) -match '(?m)^\s*distribution\s*=\s*"phoenix"'
+}
+
 function Select-VencordDiscordResourcesPath {
     param([Parameter(Mandatory)][string]$DiscordRoot)
 

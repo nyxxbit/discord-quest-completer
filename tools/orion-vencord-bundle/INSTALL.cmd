@@ -198,6 +198,13 @@ exit /b 0
 
 :detect_patched
 set "%~2=0"
+:: The launcher opens whatever this file names. Phoenix, Discord's native client, has no app.asar
+:: to point at Vencord, and a patched app-* folder can still sit beside it, so it never counts.
+findstr /I /C:"phoenix" "%LOCALAPPDATA%\%~1\launcher_settings.toml" >nul 2>&1
+if not errorlevel 1 (
+    set "PHOENIX_%~1=1"
+    exit /b 0
+)
 set "ORION_ACTIVE_APP="
 for /f "delims=" %%D in ('dir /b /ad /o:n "%LOCALAPPDATA%\%~1\app-*" 2^>nul') do if exist "%LOCALAPPDATA%\%~1\%%D\resources\" set "ORION_ACTIVE_APP=%%D"
 if not defined ORION_ACTIVE_APP exit /b 0
@@ -275,6 +282,9 @@ pause
 exit /b 1
 
 :no_patched_client
+if defined PHOENIX_Discord goto :phoenix_client
+if defined PHOENIX_DiscordCanary goto :phoenix_client
+if defined PHOENIX_DiscordPTB goto :phoenix_client
 color 0C
 echo  ERROR: No installed Discord client points at %%APPDATA%%\Vencord.
 echo  Install/Repair Vencord for the Discord client you use, then retry.
@@ -283,18 +293,32 @@ pause
 exit /b 1
 
 :stable_not_patched
+if defined PHOENIX_Discord goto :phoenix_client
 color 0C
 echo  ERROR: Running/fallback Discord Stable is not a launchable client patched to %%APPDATA%%\Vencord.
 goto :patch_help
 
 :canary_not_patched
+if defined PHOENIX_DiscordCanary goto :phoenix_client
 color 0C
 echo  ERROR: Running/fallback Discord Canary is not a launchable client patched to %%APPDATA%%\Vencord.
 goto :patch_help
 
 :ptb_not_patched
+if defined PHOENIX_DiscordPTB goto :phoenix_client
 color 0C
 echo  ERROR: Running/fallback Discord PTB is not a launchable client patched to %%APPDATA%%\Vencord.
+
+:phoenix_client
+color 0C
+echo  ERROR: Discord is set to open Phoenix, its new native client, and no client mod
+echo  loads there, Vencord and Orion included.
+echo.
+echo  In Discord, open User Settings, search for Phoenix and switch back to the
+echo  previous client. Then run this installer again.
+echo.
+pause
+exit /b 1
 
 :patch_help
 echo  Make sure that Discord build still has Update.exe and is patched to %%APPDATA%%\Vencord, then retry.

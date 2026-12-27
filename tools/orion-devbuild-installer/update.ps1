@@ -155,5 +155,10 @@ if ($runningBefore.Count -gt 0) {
 } else {
     Good 'Updated. Discord was not running, so it was left closed.'
 }
+$onPhoenix = @($runningBefore | Where-Object { Test-DiscordOnPhoenix -Branch $_ })
+if ($onPhoenix.Count -gt 0) {
+    Warn "Discord $($onPhoenix -join ', ') now opens Phoenix, its new native client, and this build does not load there."
+    Warn 'Switch back to the previous client (User Settings, search for Phoenix), then run INSTALL-autoupdate.cmd, because the switch can bring back a Discord without Vencord in it.'
+}
 Write-Host ''
 try { Read-Host 'Press Enter to close' } catch {}

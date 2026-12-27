@@ -25,6 +25,9 @@ Two ways to run it. A single userscript you paste into DevTools, or a Vencord pl
 >
 > **The achievement bypass is the riskiest part of this tool, by a distance.** To complete an `ACHIEVEMENT_IN_ACTIVITY` quest it runs a real OAuth2 authorization against the quest's application on your account (scopes `identify applications.commands applications.entitlements`), mints a proxy ticket, posts forged progress to the activity backend on `discordsays.com`, then revokes the grant it created. That is forging progress with your logged-in account, which is precisely the behaviour being enforced against. It asks before every authorization: the userscript shows a confirm dialog, the plugin keeps it behind a setting that is off until you turn it on. What goes to `discordsays.com` is the app's OAuth code, the proxy ticket, and a progress number. Never your token, email, or password. If you would mind losing the account, don't run this on it.
 
+> [!IMPORTANT]
+> **Orion does not run on Phoenix**, the native Rust client Discord started moving people to in December 2026. There is no Electron in it for Vencord to patch and no JavaScript console to paste the userscript into, so none of the downloads below work there. To keep using Orion, switch back to the previous client: in Discord, open User Settings, search for Phoenix, and switch back. If you use one of the installers, run it again afterwards, since the switch can bring back a Discord without Vencord in it. Support for Phoenix is being discussed in [#114](https://github.com/nyxxbit/discord-quest-completer/issues/114).
+
 ## Which download you want
 
 The [latest release](https://github.com/nyxxbit/discord-quest-completer/releases/latest) ships four files and most people need one or two of them.
@@ -42,7 +45,7 @@ If you already build Vencord yourself, skip the installers and see [`docs/VENCOR
 
 ## Quick start, userscript
 
-1. Open Discord. [Canary](https://canary.discord.com/download) has the console enabled already.
+1. Open Discord on the previous client, not Phoenix (see the note above). Canary used to be the easy pick here because its console is on by default, but it now opens Phoenix. On Stable, enable the console first (below) and have Vencord installed, since vanilla Stable hides the modules the userscript needs ([Compatibility](#compatibility)).
 2. `Ctrl + Shift + I`, Console tab.
 3. Paste [`index.js`](index.js) and press Enter.
 
@@ -128,7 +131,9 @@ Stopping is meant to leave nothing behind. The patched store methods are restore
 
 ## Compatibility
 
-Vanilla Discord **Stable** is only partly usable. A Stable build changed the webpack runtime so `webpackChunkdiscord_app.push` stopped exposing the live module cache after boot, which the userscript needs ([#20](https://github.com/nyxxbit/discord-quest-completer/issues/20)). Three ways around it: run the userscript with Vencord installed and it uses Vencord's Webpack API instead, install the plugin, or use Canary or PTB where the native path still works.
+Vanilla Discord **Stable** is only partly usable. A Stable build changed the webpack runtime so `webpackChunkdiscord_app.push` stopped exposing the live module cache after boot, which the userscript needs ([#20](https://github.com/nyxxbit/discord-quest-completer/issues/20)). Three ways around it: run the userscript with Vencord installed and it uses Vencord's Webpack API instead, install the plugin, or use Canary or PTB, where the native path still works as long as they are running the previous client and not Phoenix.
+
+**Phoenix**, Discord's native Rust client, runs none of this: no Vencord, no userscript, no plugin. The installers check for it and stop with a message instead of patching a client Discord will not open. See the note at the top for switching back.
 
 In a browser or on mobile through a script-injection extension, video and activity quests work. Game and stream quests are filtered out, because they require the desktop client to exist at all. The same goes for Vesktop and forks of it such as Equibop: they can fake the running game, but Discord answers their game heartbeats with 401, code 40001, so the plugin leaves those quests out there too ([#103](https://github.com/nyxxbit/discord-quest-completer/issues/103)).
 
