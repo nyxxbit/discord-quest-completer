@@ -243,6 +243,7 @@ try {
     # developer machine. Rewrite process/launch calls only in this temporary copy.
     $bundleScriptPath = Join-Path $bundleCopy 'INSTALL.cmd'
     $bundleScript = Get-Content -LiteralPath $bundleScriptPath -Raw
+    Assert-False ($bundleScript -match '(?<!\r)\n') 'INSTALL.cmd must have CRLF endings. cmd.exe can lose a label in an LF file.'
     $bundleScript = $bundleScript.Replace("`r`n", "`n")
     $bundleScript = [regex]::Replace($bundleScript, '(?m)^tasklist /FI "IMAGENAME eq ([^"]+)"[^\r\n]*$', 'call :orion_test_is_running $1')
     $bundleScript = [regex]::Replace($bundleScript, '(?m)^taskkill /F /IM ([^ >]+)[^\r\n]*$', 'call :orion_test_kill $1')
@@ -275,7 +276,7 @@ exit /b 0
     # only runs with exactly one, but a one-install fixture would have launched a real client
     # from a test whose whole contract is that it launches nothing.
     Assert-False ($bundleScript -match '(?m)^[ \t]*start "" "[^"]+\\Update\.exe"') 'Bundle smoke fixture must not launch a real Discord client.'
-    Set-Content -LiteralPath $bundleScriptPath -Value $bundleScript -Encoding ASCII
+    Set-Content -LiteralPath $bundleScriptPath -Value ($bundleScript -replace "`r?`n", "`r`n") -Encoding ASCII
 
     Set-Content -LiteralPath (Join-Path $bundleCopy 'dist\patcher.js') -Value "// Vencord deadbeef`n// Standalone: true`n// Updater Disabled: true`norion-patcher" -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $bundleCopy 'dist\preload.js') -Value "// Vencord deadbeef`norion-preload" -Encoding ASCII
