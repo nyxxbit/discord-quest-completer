@@ -28,7 +28,7 @@
 param(
     [string] $BundleDist,
     [string] $BundleSource,
-    [string] $VencordRef = '383409e6a6ec9008ee8a7496500f1e75f17824d1',
+    [string] $VencordRef = '39263b01c71bc93d0c31dab5df4d28dfc99f29aa',
     [switch] $SkipBundle
 )
 

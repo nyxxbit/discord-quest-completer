@@ -158,7 +158,7 @@ of what you are installing is Vencord.
   the provenance check because its source tree is no longer available.
 
   The source tree must also be checked out at the exact commit pinned
-  by the release script (-VencordRef, default 383409e6). The script
+  by the release script (-VencordRef, default 39263b01). The script
   verifies both the git HEAD of the source tree and the Vencord hash
   embedded in dist/patcher.js against that revision. A manual
   -BundleDist from any other commit is rejected, so a stale Vencord

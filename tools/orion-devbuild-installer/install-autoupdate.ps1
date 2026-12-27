@@ -95,7 +95,6 @@ if (-not $SkipInject) {
     $runningPreflight = @(Get-RunningDiscordFlavors)
     if ($installedPreflight.Count -eq 0 -and @($script:DiscordFlavorInfo.Keys | Where-Object { Test-DiscordOnPhoenix -Branch $_ }).Count -gt 0) { Fail $script:DiscordPhoenixMessage }
     $targetBranch = Choose-DiscordBranch -Installed $installedPreflight -Running $runningPreflight -PreferredBranch $DiscordBranch
-    if (Test-DiscordOnPhoenix -Branch $targetBranch) { Fail $script:DiscordPhoenixMessage }
     Good "  Target selected: Discord $targetBranch"
 }
 

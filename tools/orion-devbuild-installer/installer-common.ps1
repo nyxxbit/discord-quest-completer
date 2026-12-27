@@ -36,7 +36,7 @@ function Test-DiscordOnPhoenix {
     )
 
     # The launcher picks the client from this file, so it answers which one the user gets even
-    # when a patched app-* folder from the Electron client is still sitting next to Phoenix.
+    # when the classic client's app-* folder is still sitting next to Phoenix.
     $settings = Join-Path (Get-DiscordRoot -Branch $Branch -LocalAppData $LocalAppData) 'launcher_settings.toml'
     if (-not (Test-Path -LiteralPath $settings -PathType Leaf)) { return $false }
     return (Get-Content -LiteralPath $settings -Raw) -match '(?m)^\s*distribution\s*=\s*"phoenix"'
