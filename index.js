@@ -403,7 +403,7 @@
      * surely as questBlocker does, so a run whose only quest died in a handler used to empty the
      * active list and announce that every quest was completed, with the done sound.
      */
-    const summarizeRun = outcomes => {
+    const summarizeRun = (outcomes, waiting = 0) => {
         let finished = 0, blocked = 0, failed = 0;
         for (const outcome of outcomes.values()) {
             if (outcome === "completed") finished++;
@@ -411,12 +411,13 @@
             else failed++;
         }
 
-        if (!blocked && !failed) return { finished, blocked, failed, line: "All available quests are completed!", playDone: true };
+        if (!blocked && !failed && !waiting) return { finished, blocked, failed, line: "All available quests are completed!", playDone: true };
 
         const parts = [];
         if (finished) parts.push(`${finished} quest(s) finished`);
         if (blocked) parts.push(`${blocked} skipped because this client cannot drive them`);
         if (failed) parts.push(`${failed} failed`);
+        if (waiting) parts.push(`${waiting} waiting for Discord to accept new quests again`);
         return { finished, blocked, failed, line: `Nothing left to run. ${parts.join(", ")}.`, playDone: finished > 0 };
     };
 
@@ -2952,13 +2953,12 @@
         RUNTIME.cleanups.add(() => { lanes.game.close(); lanes.video.close(); reserved.clear(); });
 
         let loopCount = 1;
+        let blockReported = false;
 
         while (RUNTIME.running) {
             try {
-                // Discord tells the client when the account may not enroll in anything, and
-                // the quest list carries the timestamp. Checked every cycle rather than once
-                // at start, because the block can land mid-run, and running past it means
-                // hammering an endpoint that is already refusing us.
+                // Both states come with the quest list and are checked every cycle rather than
+                // once at start, because either can land mid-run.
                 const suspendedUntil = questAccessSuspendedUntil();
                 if (suspendedUntil) {
                     const when = suspendedUntil.getTime() === 0 ? "for now" : `until ${suspendedUntil.toLocaleString()}`;
@@ -2967,23 +2967,25 @@
                     return;
                 }
 
-                const blockedUntil = enrollmentBlockedUntil();
-                if (blockedUntil) {
-                    Logger.log(`[System] Discord has blocked quest enrollment on this account until ${blockedUntil.toLocaleString()}. Stopping instead of retrying.`, "err");
-                    Logger.shutdown();
-                    return;
-                }
-
                 quests = getQuests();
 
                 // Filter out completed, expired, blacklisted, skipped, AND unselected quests
-                const active = quests.filter(q =>
+                const runnable = quests.filter(q =>
                     pickerResult.selectedQuests.has(q.id)
                     && !q.userStatus?.completedAt
                     && notExpired(q)
                     && q.id !== CONST.ID
                     && !Tasks.skipped.has(q.id)
                 );
+                // The block refuses new enrollments and nothing else: accepted quests keep earning
+                // credit through it, so only the ones not accepted yet are left out.
+                const blockedUntil = enrollmentBlockedUntil();
+                const active = blockedUntil ? runnable.filter(q => q.userStatus?.enrolledAt) : runnable;
+                const waiting = runnable.length - active.length;
+                if (blockedUntil && waiting && !blockReported) {
+                    blockReported = true;
+                    Logger.log(`[System] Discord is not letting this account accept new quests until ${blockedUntil.toLocaleString()}. ${waiting} quest(s) wait for that; the ones already accepted keep running.`, "warn");
+                }
 
                 if (!active.length) {
                     if (lanesBusy()) { await sleep(rnd(2500, 4500)); continue; }
@@ -2991,8 +2993,8 @@
                     // died in a handler, used to read as a finished one. The counts come from what
                     // the run recorded as it went, not from which quests gained completedAt while
                     // it was alive, which cannot tell this script's work from the user's.
-                    const summary = summarizeRun(Tasks.outcomes);
-                    Logger.log(`[System] ${summary.line}`, summary.blocked || summary.failed ? "warn" : "success");
+                    const summary = summarizeRun(Tasks.outcomes, waiting);
+                    Logger.log(`[System] ${summary.line}`, summary.blocked || summary.failed || waiting ? "warn" : "success");
                     if (summary.playDone) Sound.play("done");
                     break;
                 }
@@ -3098,10 +3100,10 @@
                                         ? Tasks.detectType(currentConfig, current?.config?.application?.id)
                                         : null;
                                     if (!current || !pickerResult.selectedQuests.has(current.id)
-                                        || questAccessSuspendedUntil() || enrollmentBlockedUntil()
+                                        || questAccessSuspendedUntil()
                                         || current.userStatus?.completedAt || !notExpired(current)
                                         || Tasks.skipped.has(current.id)
-                                        || (!current.userStatus?.enrolledAt && !RUNTIME.autoEnroll)
+                                        || (!current.userStatus?.enrolledAt && (!RUNTIME.autoEnroll || enrollmentBlockedUntil()))
                                         || !currentTask || currentTask.type !== tInfo.type
                                         || currentTask.keyName !== tInfo.keyName || currentTask.target !== tInfo.target
                                         || String(currentTask.appId ?? 0) !== String(tInfo.appId)) {

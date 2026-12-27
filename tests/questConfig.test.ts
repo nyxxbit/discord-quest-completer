@@ -161,6 +161,13 @@ test("a run that farmed one quest and skipped another reports both and keeps the
     assert.match(summary.line, /1 skipped because this client cannot drive them/);
 });
 
+test("quests waiting out an enrollment block keep the run off the all-completed line", () => {
+    const summary = summarizeRun(outcomesOf(), 2);
+
+    assert.equal(summary.playDone, false);
+    assert.equal(summary.line, "Nothing left to run. 2 waiting for Discord to accept new quests again.");
+});
+
 test("a run with nothing to report keeps the original completion line", () => {
     const summary = summarizeRun(outcomesOf());
 

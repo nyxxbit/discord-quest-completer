@@ -95,7 +95,7 @@ const us = createRequire(import.meta.url)(modPath) as {
     notExpiredWith: (mods: { QuestStore: any; }) => (q: any) => boolean;
     orbReward: (config: any) => { orbs: number; premium: number; } | null;
     recordOutcome: (m: Map<string, string>, id: string, o: string) => void;
-    summarizeRun: (m: Map<string, string>) => { finished: number; blocked: number; failed: number; line: string; playDone: boolean; };
+    summarizeRun: (m: Map<string, string>, waiting?: number) => { finished: number; blocked: number; failed: number; line: string; playDone: boolean; };
     parseDiscordSaysErrorBody: (body: unknown) => any;
 };
 
@@ -231,13 +231,13 @@ const OUTCOME_CORPUS: Array<Array<[string, QuestOutcome]>> = [
 ];
 
 test("recordOutcome + summarizeRun agree with the plugin on counts, wording and the done sound", () => {
-    for (const seq of OUTCOME_CORPUS) {
+    for (const seq of OUTCOME_CORPUS) for (const waiting of [0, 2]) {
         const mine = new Map<string, string>();
         const ts = new Map<string, QuestOutcome>();
         for (const [id, o] of seq) { us.recordOutcome(mine, id, o); tsRecordOutcome(ts, id, o); }
-        const a = us.summarizeRun(mine);
-        const b = tsSummarizeRun(ts);
-        const where = JSON.stringify(seq);
+        const a = us.summarizeRun(mine, waiting);
+        const b = tsSummarizeRun(ts, waiting);
+        const where = `${JSON.stringify(seq)} waiting=${waiting}`;
         assert.equal(a.finished, b.finished, `finished differ for ${where}`);
         assert.equal(a.blocked, b.blocked, `blocked differ for ${where}`);
         assert.equal(a.failed, b.failed, `failed differ for ${where}`);

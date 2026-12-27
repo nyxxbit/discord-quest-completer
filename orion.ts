@@ -763,6 +763,7 @@ async function mainLoop(
     runRuntime.cleanups.add(() => { lanes.game.close(); lanes.video.close(); });
 
     let loopCount = 1;
+    let blockReported = false;
     while (isRunActive(runId, runRuntime)) {
         try {
             const currentUserId = getCurrentUserId();
@@ -794,23 +795,26 @@ async function mainLoop(
                 break;
             }
 
+            const all = getQuestsArray(runStores.QuestStore);
+            const runnable = runTasks.activeQuests(all);
+            const activeIds = new Set(runnable.map(q => q.id));
+            // The block refuses new enrollments and nothing else: accepted quests keep earning
+            // credit through it, so only the ones not accepted yet are left out.
             const blockedUntil = enrollmentBlockedUntil(runStores.QuestStore);
-            if (blockedUntil) {
-                logger.error(`[System] Discord has blocked quest enrollment on this account until ${blockedUntil.toLocaleString()}. Stopping instead of retrying.`);
-                lastRunOutcome = `Discord has blocked quest enrollment on this account until ${blockedUntil.toLocaleString()}, so nothing was started.`;
+            const active = blockedUntil ? runnable.filter(q => q.userStatus?.enrolledAt) : runnable;
+            const waiting = runnable.length - active.length;
+            if (blockedUntil && waiting && !blockReported) {
+                blockReported = true;
+                const reason = `Discord is not letting this account accept new quests until ${blockedUntil.toLocaleString()}. ${waiting} quest(s) wait for that; the ones already accepted keep running.`;
+                logger.warn(`[System] ${reason}`);
                 emitCompanionEvent({
                     code: COMPANION_EVENT_CODES.SYSTEM_ENROLLMENT_BLOCKED,
                     category: "system",
-                    level: "error",
-                    message: `Discord has blocked Quest enrollment on this account until ${blockedUntil.toLocaleString()}; Orion is stopping.`,
-                    reason: lastRunOutcome,
+                    level: "warning",
+                    message: reason,
+                    reason,
                 });
-                break;
             }
-
-            const all = getQuestsArray(runStores.QuestStore);
-            const active = runTasks.activeQuests(all);
-            const activeIds = new Set(active.map(q => q.id));
 
             for (const id of taskControls.prunePaused(activeIds)) {
                 if (dashboard.get(id)?.status === "PAUSED") removeEntry(id);
@@ -848,7 +852,7 @@ async function mainLoop(
                 // died in a handler, used to read as a finished one. The counts come from what
                 // the run recorded as it went, not from which quests gained completedAt while
                 // it was alive, which cannot tell Orion's work from the user's.
-                const summary = summarizeRun(runRuntime.outcomes);
+                const summary = summarizeRun(runRuntime.outcomes, waiting);
                 logger.info(`[System] ${summary.line}`);
                 emitCompanionEvent({
                     code: COMPANION_EVENT_CODES.SYSTEM_RUN_SUMMARY,
@@ -856,12 +860,13 @@ async function mainLoop(
                     level: summary.failed > 0 ? "warning" : "info",
                     message: summary.line,
                 });
-                if (summary.blocked || summary.filtered || summary.failed) {
+                if (summary.blocked || summary.filtered || summary.failed || waiting) {
                     const parts: string[] = [];
                     if (summary.finished) parts.push(`${summary.finished} quest(s) finished`);
                     if (summary.blocked) parts.push(`${summary.blocked} were skipped because this client cannot drive them`);
                     if (summary.filtered) parts.push(`${summary.filtered} were left out because they pay no Orbs`);
                     if (summary.failed) parts.push(`${summary.failed} failed`);
+                    if (blockedUntil && waiting) parts.push(`${waiting} quest(s) wait until ${blockedUntil.toLocaleString()}, when Discord lets this account accept new ones again`);
                     lastRunOutcome = `${parts.join(", ")}.`;
                 } else {
                     lastRunOutcome = loopCount === 1
@@ -1064,9 +1069,9 @@ async function mainLoop(
                                     ? runTasks.detectType(currentConfig, current?.config?.application?.id)
                                     : null;
                                 if (!current || getCurrentUserId() !== runUserId
-                                    || questAccessSuspendedUntil(runStores.QuestStore) || enrollmentBlockedUntil(runStores.QuestStore)
+                                    || questAccessSuspendedUntil(runStores.QuestStore)
                                     || !runTasks.activeQuests([current]).length
-                                    || (!current.userStatus?.enrolledAt && !settings.store.autoEnroll)
+                                    || (!current.userStatus?.enrolledAt && (!settings.store.autoEnroll || enrollmentBlockedUntil(runStores.QuestStore)))
                                     || !currentTask || currentTask.type !== t.type || currentTask.keyName !== t.keyName
                                     || currentTask.target !== t.target || String(currentTask.appId ?? 0) !== String(t.appId)) {
                                     discardQueued();

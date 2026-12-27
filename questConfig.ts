@@ -203,7 +203,7 @@ export function recordOutcome(outcomes: Map<string, QuestOutcome>, id: string, o
  * that every quest was completed, with the done sound. Counting outcomes instead of quests that
  * gained completedAt fixes both that and the quest counted as finished and skipped at once.
  */
-export function summarizeRun(outcomes: Map<string, QuestOutcome>): RunSummary {
+export function summarizeRun(outcomes: Map<string, QuestOutcome>, waiting = 0): RunSummary {
     let finished = 0, blocked = 0, filtered = 0, failed = 0;
     for (const outcome of outcomes.values()) {
         if (outcome === "completed") finished++;
@@ -215,7 +215,8 @@ export function summarizeRun(outcomes: Map<string, QuestOutcome>): RunSummary {
     // A filtered quest has to keep this run off the "all completed" line. A run where Orb-only
     // left out every quest there was did nothing, and announcing that as everything completed,
     // with the done sound, is the same false success failTask used to produce.
-    if (!blocked && !filtered && !failed) {
+    // The same goes for quests waiting out an enrollment block.
+    if (!blocked && !filtered && !failed && !waiting) {
         return { finished, blocked, filtered, failed, line: "All available quests are completed!", playDone: true };
     }
 
@@ -224,6 +225,7 @@ export function summarizeRun(outcomes: Map<string, QuestOutcome>): RunSummary {
     if (blocked) parts.push(`${blocked} skipped because this client cannot drive them`);
     if (filtered) parts.push(`${filtered} left out because they pay no Orbs`);
     if (failed) parts.push(`${failed} failed`);
+    if (waiting) parts.push(`${waiting} waiting for Discord to accept new quests again`);
     return { finished, blocked, filtered, failed, line: `Nothing left to run. ${parts.join(", ")}.`, playDone: finished > 0 };
 }
 

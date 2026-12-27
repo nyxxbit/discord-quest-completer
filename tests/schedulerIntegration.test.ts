@@ -33,24 +33,43 @@ test("actual engine fills independent lanes after sequential manual accepts", as
     } finally { await h.dispose(); }
 });
 
-for (const restriction of ["suspended", "blocked"] as const) {
-    test(`worker dispatch honors a new ${restriction} state between scans`, async () => {
-        const h = createOrionHarness([fakeQuest("first"), fakeQuest("queued")]);
-        h.settings.videoConcurrency = 1;
-        try {
-            await h.start();
-            assert.deepEqual(h.starts.map(w => w.id), ["first"]);
-            h.state[restriction] = true;
-            h.starts[0].finish();
+test("worker dispatch honors a new suspended state between scans", async () => {
+    const h = createOrionHarness([fakeQuest("first"), fakeQuest("queued")]);
+    h.settings.videoConcurrency = 1;
+    try {
+        await h.start();
+        assert.deepEqual(h.starts.map(w => w.id), ["first"]);
+        h.state.suspended = true;
+        h.starts[0].finish();
+        await flush();
+        await h.advance(1500); // let the lane wake, but not the next store scan
+        assert.deepEqual(h.starts.map(w => w.id), ["first"]);
+        assert.deepEqual(h.requests, []);
+        await h.advance(2500); // next scan stops the engine with its normal reason
+        assert.equal(h.engine.isEngineRunning(), false);
+    } finally { await h.dispose(); }
+});
+
+test("an enrollment block leaves new quests alone and lets accepted ones finish", async () => {
+    const h = createOrionHarness([fakeQuest("first"), fakeQuest("accepted"), fakeQuest("new", "video", false)]);
+    h.settings.videoConcurrency = 1;
+    h.settings.autoEnroll = true;
+    try {
+        await h.start();
+        assert.deepEqual(h.starts.map(w => w.id), ["first"]);
+        h.state.blocked = true; // lands mid-run, with both other quests already queued
+        for (const n of [0, 1]) {
+            h.starts[n].finish();
             await flush();
-            await h.advance(1500); // let the lane wake, but not the next store scan
-            assert.deepEqual(h.starts.map(w => w.id), ["first"]);
-            assert.deepEqual(h.requests, []);
-            await h.advance(2500); // next scan stops the engine with its normal reason
-            assert.equal(h.engine.isEngineRunning(), false);
-        } finally { await h.dispose(); }
-    });
-}
+            await h.advance(1500);
+        }
+        assert.deepEqual(h.starts.map(w => w.id), ["first", "accepted"]);
+        for (let n = 0; n < 6 && h.engine.isEngineRunning(); n++) await h.advance();
+        assert.equal(h.engine.isEngineRunning(), false);
+        assert.deepEqual(h.requests, []);
+        assert.match(h.engine.getLastRunOutcome() ?? "", /1 quest\(s\) wait until/);
+    } finally { await h.dispose(); }
+});
 
 test("completed or expired queued quests are not dispatched from a stale snapshot", async () => {
     const h = createOrionHarness([fakeQuest("first"), fakeQuest("complete"), fakeQuest("expired"), fakeQuest("valid")]);
