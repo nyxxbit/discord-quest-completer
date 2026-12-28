@@ -46,7 +46,7 @@ function loadTaskRunner(playSessionTail: number) {
     }
 }
 
-function fixture(options: { onSubscribe?: (event: string, cancel: () => void) => void; onComplete?: () => Promise<void>; sibling?: string; tail?: number; } = {}) {
+function fixture(options: { onSubscribe?: (event: string, cancel: () => void) => void; onComplete?: () => Promise<void>; sibling?: string; tail?: number; stream?: boolean; } = {}) {
     const TaskRunner = loadTaskRunner(options.tail ?? 0);
     const registry = new TaskControlRegistry();
     const cancel = (id = "q") => { registry.pause(id); };
@@ -58,6 +58,7 @@ function fixture(options: { onSubscribe?: (event: string, cancel: () => void) =>
     const stores = {
         API: { get: async () => ({ body: [{ name: "fixture", executables: [] }] }) },
         QuestStore: {},
+        StreamStore: { getStreamerActiveStreamMetadata: () => ({ sourceName: "real" }) },
         Dispatcher: {
             subscribe(event: string, fn: (event: any) => void) {
                 attempts.push(event);
@@ -86,11 +87,11 @@ function fixture(options: { onSubscribe?: (event: string, cancel: () => void) =>
         const q: Quest = { id, config: { application: { id: "app" }, messages: { questName: id } }, userStatus: { enrolledAt: "2026-01-01" } };
         const control = registry.create(id);
         registry.markStarted(id, control.generation);
-        const t: TaskInfo & { generation: number; } = { id, name: id, type: "GAME", keyName: "PLAY_ON_DESKTOP", appId: "app", target: 10, generation: control.generation };
+        const t: TaskInfo & { generation: number; } = { id, name: id, type: options.stream ? "STREAM" : "GAME", keyName: options.stream ? "STREAM_ON_DESKTOP" : "PLAY_ON_DESKTOP", appId: "app", target: 10, generation: control.generation };
         let work!: Promise<void>;
         session.join({
             isActive: () => registry.isActive(id, control.generation),
-            run: seat => work = runner.GAME(q, t, seat).finally(() => {
+            run: seat => work = (options.stream ? runner.STREAM(q, t) : runner.GAME(q, t, seat)).finally(() => {
                 if (id === "q") settled = true;
                 registry.release(id, control.generation);
             }),
@@ -102,6 +103,7 @@ function fixture(options: { onSubscribe?: (event: string, cancel: () => void) =>
     void session.run();
     return {
         registry, control, cancel, work: done(), attempts, progress,
+        streamed: () => stores.StreamStore.getStreamerActiveStreamMetadata().sourceName,
         listenerCount: () => [...listeners.values()].reduce((sum, v) => sum + v.size, 0),
         counts: () => ({ adds, removes, completeCalls, settled }),
         heartbeat: (questId = "q", value = 10) => { for (const fn of [...(listeners.get(SUCCESS) ?? [])]) fn({ questId, userStatus: { progress: { PLAY_ON_DESKTOP: { value } } } }); },
@@ -203,4 +205,14 @@ test("the time limit counts from the last credit, since quests of one game take 
     await play(1, () => 8);
     assert.equal(h.progress.at(-1), "FAILED");
     assert.deepEqual(h.counts(), { adds: 1, removes: 1, completeCalls: 0, settled: true });
+});
+
+test("a stream task fakes the stream alone, and puts the real one back", async () => {
+    const h = fixture({ stream: true });
+    await flush();
+    assert.equal(h.streamed(), "fixture");
+    h.cancel();
+    await h.work;
+    assert.equal(h.streamed(), "real");
+    assert.deepEqual(h.counts(), { adds: 0, removes: 0, completeCalls: 0, settled: true });
 });
