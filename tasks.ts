@@ -287,13 +287,14 @@ export class TaskRunner {
 
     async fetchGameData(appId: string | number, appName: string): Promise<any> {
         try {
-            const res = await this.stores.API.get({ url: `/applications/public?application_ids=${appId}` });
-            const appData = res?.body?.[0];
-            const cleanName = sanitize(appData?.name || appName);
-            const { exeName, relPath } = pickExecutable(appData?.executables, cleanName);
+            // The request Discord's own client makes. /applications/public stopped carrying executables in December 2026.
+            const res = await this.stores.API.get({ url: `/games?game_ids=${appId}` });
+            const game = res?.body?.[0];
+            const cleanName = sanitize(game?.name || appName);
+            const { exeName, relPath } = pickExecutable(game?.executables, cleanName);
             return {
-                name: appData?.name || appName,
-                icon: appData?.icon,
+                name: game?.name || appName,
+                icon: game?.icon_hash,
                 exeName,
                 cmdLine: `C:\\Program Files\\${relPath.replace(/\//g, "\\")}`,
                 exePath: `c:/program files/${relPath.toLowerCase()}`,
