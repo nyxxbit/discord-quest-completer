@@ -823,6 +823,9 @@
 
                     let cur;
                     if (this.SERVER_DRIVEN.includes(task.type)) {
+                        // Quests sharing a game are credited in turns, so theirs only move on real
+                        // credit. Asked here because another one can join between two heartbeats.
+                        if (task.shared?.()) task.serverAt = null;
                         if (task.serverAt == null) continue; // no heartbeat yet, show nothing
                         cur = Math.min(task.serverCur + (Date.now() - task.serverAt) / 1000, task.max);
                     } else {
@@ -1845,6 +1848,18 @@
         GAME(q, t, s, seat) { return Tasks.generic(q, t, "GAME", "PLAY_ON_DESKTOP", s, seat); },
         STREAM(q, t, s) { return Tasks.generic(q, t, "STREAM", "STREAM_ON_DESKTOP", s); },
 
+        // A real play session does not end on the second the quest target is reached, and its
+        // overshoot is different every time. Dropping the process on the exact beat that crossed
+        // the target made every session precisely as long as the quest requirement, on every quest.
+        tailFor(type, name) {
+            const maxMinutes = Number(CONFIG.PLAY_SESSION_TAIL_MIN ?? 0);
+            if (!Number.isFinite(maxMinutes) || maxMinutes <= 0) return 0;
+            const maxMs = Math.round(maxMinutes * 60 * 1000);
+            const tailMs = rnd(Math.round(maxMs * 0.4), maxMs);
+            Logger.log(`[Task] Holding ${type} "${name}" for ${Math.round(tailMs / 1000)}s after completion.`, "debug");
+            return tailMs;
+        },
+
         // shared path for GAME/STREAM. Subscribes to heartbeat events while a fake process is up:
         // a game's comes from the session its quests share, a stream has its own.
         async generic(q, t, type, fallbackKey, s, seat) {
@@ -1904,16 +1919,9 @@
 
                 const finish = () => { stopWatching(); releaseSpoof(); };
 
-                // A real play session does not end on the second the quest target is reached, and
-                // its overshoot is different every time. Dropping the process on the exact beat
-                // that crossed the target made every session precisely as long as the quest
-                // requirement, on every quest. Interruptible: Stop drops it at once.
+                // Interruptible: Stop drops the stream at once.
                 const linger = async () => {
-                    const maxMinutes = Number(CONFIG.PLAY_SESSION_TAIL_MIN ?? 0);
-                    if (!Number.isFinite(maxMinutes) || maxMinutes <= 0) return;
-                    const maxMs = Math.round(maxMinutes * 60 * 1000);
-                    const tailMs = rnd(Math.round(maxMs * 0.4), maxMs);
-                    Logger.log(`[Task] Holding ${type} "${game.name}" for ${Math.round(tailMs / 1000)}s after completion.`, "debug");
+                    const tailMs = Tasks.tailFor(type, game.name);
                     const step = 500;
                     for (let waited = 0; waited < tailMs && RUNTIME.running && !spoofReleased; waited += step) {
                         await sleep(Math.min(step, tailMs - waited));
@@ -1980,11 +1988,10 @@
                         credited = prog;
                         armSafetyTimer();
                     }
-                    // anchor for the ticker: it extrapolates from here until the next beat. Quests
-                    // sharing a game are credited in turns, so theirs only move on real credit.
+                    // anchor for the ticker: it extrapolates from here until the next beat
                     Logger.updateTask(q.id, {
                         name: t.name, type, cur: prog, max: t.target, status: "RUNNING",
-                        serverCur: prog, serverAt: seat?.shared() ? null : Date.now()
+                        serverCur: prog, serverAt: Date.now(), shared: seat?.shared
                     });
 
                     if (cleaned) return;
@@ -1996,8 +2003,8 @@
                         void (async () => {
                             try {
                                 await Tasks.finish(q, t);
-                                // The tail belongs to the session, so only its last quest runs one.
-                                if (RUNTIME.running && !spoofReleased && !seat?.shared()) await linger();
+                                // A game's tail belongs to the session its quests share, a stream has its own.
+                                if (RUNTIME.running && !spoofReleased) await (seat ? seat.complete() : linger());
                                 resolve();
                             } catch (error) {
                                 reject(error);
@@ -2908,12 +2915,14 @@
     };
 
     // One play session of one game, shared by every quest of that game. The session takes the slot
-    // in the game lane and owns the fake process; keep in parity with gameSession.ts.
-    const createGameSession = ({ load, add, remove, isRunning, onError }) => {
+    // in the game lane and owns the fake process; keep in parity with gameSession.ts, which has no
+    // panel to answer `shared` for.
+    const createGameSession = ({ load, add, remove, tail, isRunning, onError }) => {
         const quests = new Set();
         let game = null;
         let opening = null;
         let running = false;
+        let endTail = () => {};
         let settle = () => {};
         const settled = new Promise(resolve => { settle = resolve; });
 
@@ -2938,19 +2947,33 @@
         function leave(quest) {
             quests.delete(quest);
             if (!quests.size) settle();
-            if (!game || needed()) return;
+            if (needed()) return;
+            endTail();
+            if (!game) return;
             const closing = game;
             game = null;
             remove(closing);
         }
 
+        async function complete(quest) {
+            // Leaving in the same step keeps two that complete together from both counting on the other.
+            if (needed(quest)) return leave(quest);
+            const ms = game ? tail(game) : 0;
+            if (ms > 0) await new Promise(resolve => {
+                const timer = setTimeout(resolve, ms);
+                endTail = () => { clearTimeout(timer); resolve(); };
+            });
+        }
+
         function start(quest) {
-            const seat = { open, shared: () => needed(quest), leave: () => leave(quest) };
+            const seat = { open, shared: () => needed(quest), complete: () => complete(quest), leave: () => leave(quest) };
             void quest.run(seat).finally(() => leave(quest)).catch(onError);
         }
 
         function join(quest) {
             quests.add(quest);
+            // The game is being played again, so the tail starts over when this quest completes.
+            endTail();
             if (running) start(quest);
         }
 
@@ -3214,6 +3237,7 @@
                                     load: () => Tasks.createGame(tInfo.appId, tInfo.name),
                                     add: game => Patcher.add(game),
                                     remove: game => Patcher.remove(game),
+                                    tail: game => Tasks.tailFor("GAME", game.name),
                                     isRunning: laneOptions.isRunning,
                                     onError: laneOptions.onError
                                 });

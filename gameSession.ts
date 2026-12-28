@@ -15,8 +15,8 @@ import type { FakeGame } from "./types";
 export interface GameSeat {
     /** The process Discord is shown, put up for the first quest that asks. Null when nobody needs it any more. */
     open: () => Promise<FakeGame | null>;
-    /** Whether another quest still needs the process. */
-    shared: () => boolean;
+    /** For a quest that is done. The last one waits here while the game stays open a little longer. */
+    complete: () => Promise<void>;
     /** The last quest out takes the process down. */
     leave: () => void;
 }
@@ -30,17 +30,20 @@ export interface GameSessionOptions {
     load: () => Promise<FakeGame>;
     add: (game: FakeGame) => void;
     remove: (game: FakeGame) => void;
+    /** How long the game stays open after its last quest completes, in ms. */
+    tail: (game: FakeGame) => number;
     isRunning: () => boolean;
     onError: (error: unknown) => void;
 }
 
 export type GameSession = ReturnType<typeof createGameSession>;
 
-export const createGameSession = ({ load, add, remove, isRunning, onError }: GameSessionOptions) => {
+export const createGameSession = ({ load, add, remove, tail, isRunning, onError }: GameSessionOptions) => {
     const quests = new Set<SessionQuest>();
     let game: FakeGame | null = null;
     let opening: Promise<FakeGame | null> | null = null;
     let running = false;
+    let endTail = () => {};
     let settle = () => {};
     const settled = new Promise<void>(resolve => { settle = resolve; });
 
@@ -65,19 +68,33 @@ export const createGameSession = ({ load, add, remove, isRunning, onError }: Gam
     function leave(quest: SessionQuest) {
         quests.delete(quest);
         if (!quests.size) settle();
-        if (!game || needed()) return;
+        if (needed()) return;
+        endTail();
+        if (!game) return;
         const closing = game;
         game = null;
         remove(closing);
     }
 
+    async function complete(quest: SessionQuest) {
+        // Leaving in the same step keeps two that complete together from both counting on the other.
+        if (needed(quest)) return leave(quest);
+        const ms = game ? tail(game) : 0;
+        if (ms > 0) await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, ms);
+            endTail = () => { clearTimeout(timer); resolve(); };
+        });
+    }
+
     function start(quest: SessionQuest) {
-        const seat = { open, shared: () => needed(quest), leave: () => leave(quest) };
+        const seat = { open, complete: () => complete(quest), leave: () => leave(quest) };
         void quest.run(seat).finally(() => leave(quest)).catch(onError);
     }
 
     function join(quest: SessionQuest) {
         quests.add(quest);
+        // The game is being played again, so the tail starts over when this quest completes.
+        endTail();
         if (running) start(quest);
     }
 

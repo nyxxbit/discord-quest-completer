@@ -87,6 +87,7 @@ export function createOrionHarness(quests: Quest[] = []) {
                 load: async () => ({ id }) as FakeGame,
                 add: game => { if (!processes.includes(game)) processes.push(game); },
                 remove: game => { processes.splice(processes.indexOf(game), 1); },
+                tail: () => 0,
                 isRunning,
                 onError: error => errors.push([error]),
             });

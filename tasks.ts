@@ -193,7 +193,7 @@ export class TaskRunner {
     }
 
     /**
-     * Hold a finished quest's spoofed process for a randomised tail before dropping it.
+     * How long a finished quest's spoofed process is held before it is dropped, in ms.
      *
      * A real play session does not end on the second the quest target is reached: the player
      * keeps the game open, or leaves it running and walks away, and the overshoot is different
@@ -205,14 +205,14 @@ export class TaskRunner {
      * completedAt and sends the terminal beat itself, so what the tail extends is the presence
      * the account shows, and nothing else. It is cancellable: Stop drops the process at once.
      */
-    private async linger(t: ControlledTaskInfo, type: TaskType, gameName: string): Promise<void> {
+    private tailFor(type: TaskType, gameName: string): number {
         const maxMinutes = Number(settings.store.playSessionTail ?? 0);
-        if (!Number.isFinite(maxMinutes) || maxMinutes <= 0) return;
+        if (!Number.isFinite(maxMinutes) || maxMinutes <= 0) return 0;
 
         const maxMs = Math.round(maxMinutes * 60 * 1000);
         const tailMs = rnd(Math.round(maxMs * 0.4), maxMs);
         debug(logger, `[Task] Holding ${type} "${gameName}" for ${Math.round(tailMs / 1000)}s after completion.`);
-        await this.wait(t, tailMs);
+        return tailMs;
     }
 
     private syncStreamSpoof(): void {
@@ -345,6 +345,7 @@ export class TaskRunner {
             load: () => this.createGame(appId, appName),
             add: game => this.patcher.add(game),
             remove: game => this.patcher.remove(game),
+            tail: game => this.tailFor("GAME", game.name),
             isRunning,
             onError: error => logger.error("[Task] Worker rejected unexpectedly:", error),
         });
@@ -604,8 +605,8 @@ export class TaskRunner {
                     void (async () => {
                         try {
                             await this.cb.onComplete(q, t);
-                            // The tail belongs to the session, so only its last quest runs one.
-                            if (this.isTaskActive(t) && !seat?.shared()) await this.linger(t, type, game.name);
+                            // A game's tail belongs to the session its quests share, a stream has its own.
+                            if (this.isTaskActive(t)) await (seat ? seat.complete() : this.wait(t, this.tailFor(type, game.name)));
                             resolve();
                         } catch (error) {
                             reject(error);
