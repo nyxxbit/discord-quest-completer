@@ -33,6 +33,66 @@ test("actual engine fills independent lanes after sequential manual accepts", as
     } finally { await h.dispose(); }
 });
 
+test("quests of one game share a slot and a process, whenever they were accepted", async () => {
+    const q = [fakeQuest("a1", "game", true, "A"), fakeQuest("b1", "game", true, "B"),
+        fakeQuest("a2", "game", true, "A"), fakeQuest("a3", "game", false, "A")];
+    const h = createOrionHarness(q);
+    h.settings.gameConcurrency = 1;
+    const ids = () => h.starts.map(w => w.id);
+    try {
+        await h.start();
+        assert.deepEqual(ids(), ["a1", "a2"]);
+        q[3].userStatus = { enrolledAt: "2026-01-01" };
+        for (let n = 0; n < 3; n++) await h.advance();
+        assert.deepEqual(ids(), ["a1", "a2", "a3"], "accepted mid-session, it must not wait for a slot");
+        const snapshot = h.engine.readSchedulerSnapshot();
+        assert.deepEqual(snapshot.lanes.game, { limit: 1, running: 1, waiting: 1 });
+        assert.deepEqual(Object.keys(snapshot.quests).filter(id => snapshot.quests[id].state === "running"), ["a1", "a2", "a3"]);
+        assert.deepEqual(h.processes.map(game => game.id), ["A"]);
+
+        for (const n of [0, 1]) h.starts[n].finish();
+        for (let n = 0; n < 3; n++) await h.advance();
+        assert.deepEqual(ids(), ["a1", "a2", "a3"], "the slot is taken until the last quest is out");
+        assert.deepEqual(h.processes.map(game => game.id), ["A"]);
+        h.starts[2].finish();
+        await flush();
+        assert.deepEqual(ids(), ["a1", "a2", "a3", "b1"]);
+        assert.deepEqual(h.processes.map(game => game.id), ["B"]);
+    } finally { await h.dispose(); }
+});
+
+test("pausing one quest of a game leaves its process to the others, and resuming joins it again", async () => {
+    const h = createOrionHarness([fakeQuest("a1", "game", true, "A"), fakeQuest("a2", "game", true, "A"), fakeQuest("b1", "game")]);
+    h.settings.gameConcurrency = 1;
+    try {
+        await h.start();
+        const [process] = h.processes;
+        h.engine.pauseQuest("a1");
+        h.starts[0].interrupt();
+        for (let n = 0; n < 3; n++) await h.advance();
+        assert.equal(h.processes[0], process);
+        h.engine.resumeQuest("a1");
+        for (let n = 0; n < 3; n++) await h.advance();
+        assert.deepEqual(h.starts.map(w => w.id), ["a1", "a2", "a1"]);
+        assert.deepEqual(h.processes, [process]);
+    } finally { await h.dispose(); }
+});
+
+test("a quest is not lost to a session the lane dropped while it was queued", async () => {
+    const q = [fakeQuest("b1", "game"), fakeQuest("a1", "game", true, "A"), fakeQuest("a2", "game", false, "A")];
+    const h = createOrionHarness(q);
+    h.settings.gameConcurrency = 1;
+    try {
+        await h.start();
+        h.engine.pauseQuest("a1"); // the only quest of its session, which never got a slot
+        q[2].userStatus = { enrolledAt: "2026-01-01" };
+        for (let n = 0; n < 3; n++) await h.advance();
+        h.starts[0].finish();
+        for (let n = 0; n < 3; n++) await h.advance();
+        assert.deepEqual(h.starts.map(w => w.id), ["b1", "a2"]);
+    } finally { await h.dispose(); }
+});
+
 test("worker dispatch honors a new suspended state between scans", async () => {
     const h = createOrionHarness([fakeQuest("first"), fakeQuest("queued")]);
     h.settings.videoConcurrency = 1;

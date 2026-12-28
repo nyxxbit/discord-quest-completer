@@ -125,6 +125,30 @@ test("userscript rescans selected quests during a live batch without exceeding i
         assert.deepEqual(h.errors, []);
     } finally { await h.dispose(); }
 });
+test("userscript plays the quests of one game together in its single slot", async () => {
+    const qs = [fakeQuest("a1", "game", true, "A"), fakeQuest("b1", "game", true, "B"), fakeQuest("a2", "game", false, "A"), fakeQuest("a3", "game", false, "A")];
+    const h = fixture(qs);
+    try {
+        await flush();
+        assert.deepEqual(h.workers.map(w => w.id), ["a1"]);
+        qs[2].userStatus = { enrolledAt: "2026-01-01" };
+        for (let n = 0; n < 3; n++) await h.advance();
+        assert.deepEqual(h.workers.map(w => w.id), ["a1", "a2"], "accepted mid-session, it must not wait for the slot");
+        h.workers[0].finish();
+        for (let n = 0; n < 3; n++) await h.advance(1500);
+        assert.deepEqual(h.workers.map(w => w.id), ["a1", "a2"], "the slot is taken until the last quest is out");
+        h.workers[1].finish();
+        await flush();
+        assert.deepEqual(h.workers.map(w => w.id), ["a1", "a2", "b1"]);
+        qs[3].userStatus = { enrolledAt: "2026-01-01" };
+        for (let n = 0; n < 3; n++) await h.advance();
+        assert.deepEqual(h.workers.map(w => w.id), ["a1", "a2", "b1"], "the session of A is over, so this one queues for a slot");
+        h.workers[2].finish();
+        await flush();
+        assert.deepEqual(h.workers.map(w => w.id), ["a1", "a2", "b1", "a3"]);
+        assert.deepEqual(h.errors, []);
+    } finally { await h.dispose(); }
+});
 test("userscript dispatch stops scheduling on a new suspended state", async () => {
     const h = fixture([fakeQuest("first", "game"), fakeQuest("queued", "game")]);
     try {

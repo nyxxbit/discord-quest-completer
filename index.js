@@ -1481,7 +1481,11 @@
         },
 
         add(g) {
-            if (this.games.some(x => x.pid === g.pid)) return;
+            if (this.games.some(x => x.pid === g.pid)) {
+                // already running, so this only makes Discord look at its quests again
+                this.dispatch([], []);
+                return;
+            }
             this.games.push(g);
             this.toggle(true);
             this.syncPresenceSuppression();
@@ -1735,6 +1739,20 @@
             }
         },
 
+        // the process Discord is shown while a quest of this game runs
+        async createGame(appId, appName) {
+            const gameData = await this.fetchGameData(appId, appName);
+            const pid = rnd(2500, 12500) * 4;
+            return {
+                id: gameData.id, name: gameData.name, icon: gameData.icon,
+                pid, pidPath: [pid], processName: gameData.name, start: Date.now(),
+                exeName: gameData.exeName, exePath: gameData.exePath, cmdLine: gameData.cmdLine,
+                executables: [{ os: "win32", name: gameData.exeName, is_launcher: false }],
+                windowHandle: 0, fullscreenType: 0, overlay: true, sandboxed: false,
+                hidden: false, isLauncher: false
+            };
+        },
+
         async claimReward(questId) {
             return await Mods.API.post({
                 url: `/quests/${questId}/claim-reward`,
@@ -1823,35 +1841,26 @@
             }
         },
 
-        GAME(q, t, s) { return Tasks.generic(q, t, "GAME", "PLAY_ON_DESKTOP", s); },
+        GAME(q, t, s, seat) { return Tasks.generic(q, t, "GAME", "PLAY_ON_DESKTOP", s, seat); },
         STREAM(q, t, s) { return Tasks.generic(q, t, "STREAM", "STREAM_ON_DESKTOP", s); },
 
-        // shared path for GAME/STREAM. Injects a fake process and subscribes to heartbeat events.
-        async generic(q, t, type, fallbackKey, s) {
+        // shared path for GAME/STREAM. Subscribes to heartbeat events while a fake process is up:
+        // a game's comes from the session its quests share, a stream has its own.
+        async generic(q, t, type, fallbackKey, s, seat) {
             if (!RUNTIME.running) return;
             // Prefer the key detected from the quest config. detectType matches task keys by
             // substring, so a renamed variant (a PLAY_ON_DESKTOP_V2, say) still resolves,
             // but reading progress under a hardcoded legacy name would return undefined and
             // pin the task at 0 until the safety timer kills it.
             const key = t.keyName || fallbackKey;
-            const gameData = await this.fetchGameData(t.appId, t.name);
+            const game = await (seat ? seat.open() : this.createGame(t.appId, t.name));
 
             // Re-check after the await, not only before it. Fetching the app metadata is a
             // network round trip, and STOP landing inside it used to let this continuation
             // wake up afterwards and patch the store for a run that had already torn down.
-            if (!RUNTIME.running) return;
+            if (!game || !RUNTIME.running) return;
 
             return new Promise((resolve, reject) => {
-                const pid = rnd(2500, 12500) * 4;
-                const game = {
-                    id: gameData.id, name: gameData.name, icon: gameData.icon,
-                    pid, pidPath: [pid], processName: gameData.name, start: Date.now(),
-                    exeName: gameData.exeName, exePath: gameData.exePath, cmdLine: gameData.cmdLine,
-                    executables: [{ os: "win32", name: gameData.exeName, is_launcher: false }],
-                    windowHandle: 0, fullscreenType: 0, overlay: true, sandboxed: false,
-                    hidden: false, isLauncher: false
-                };
-
                 let cleanupHook = () => {};
                 let cleaned = false;
                 let spoofReleased = false;
@@ -1861,6 +1870,7 @@
                 let failedBeats = 0; // failures over the whole task, for the message
                 let consecutiveFailures = 0; // reset by any successful beat, this one gives up
                 let lastFailure = null;
+                let credited = 0; // the highest progress seen, for the safety timer
                 let completionPending = false;
                 const subscriptions = new Map();
                 const unsubscribe = (event, handler) => {
@@ -1902,7 +1912,7 @@
                     if (!Number.isFinite(maxMinutes) || maxMinutes <= 0) return;
                     const maxMs = Math.round(maxMinutes * 60 * 1000);
                     const tailMs = rnd(Math.round(maxMs * 0.4), maxMs);
-                    Logger.log(`[Task] Holding ${type} "${gameData.name}" for ${Math.round(tailMs / 1000)}s after completion.`, "debug");
+                    Logger.log(`[Task] Holding ${type} "${game.name}" for ${Math.round(tailMs / 1000)}s after completion.`, "debug");
                     const step = 500;
                     for (let waited = 0; waited < tailMs && RUNTIME.running && !spoofReleased; waited += step) {
                         await sleep(Math.min(step, tailMs - waited));
@@ -1946,6 +1956,16 @@
                         resolve();
                     }, SYS.HEARTBEAT_GRACE);
                 };
+                // Measured from the last credit, not from the start: quests of one game take turns
+                // at it, so three of 15 minutes each finish long after 25 minutes of a healthy session.
+                const armSafetyTimer = () => {
+                    clearTimeout(safetyTimer);
+                    safetyTimer = setTimeout(() => {
+                        if (RUNTIME.running) Tasks.failTask(q, t, "No progress for 25 minutes");
+                        finish();
+                        resolve();
+                    }, SYS.MAX_TIME);
+                };
                 const check = d => {
                     if (cleaned) return;
                     if (!RUNTIME.running) { abort(); return; }
@@ -1955,10 +1975,15 @@
                     consecutiveFailures = 0;
                     armWatchdog();
                     const prog = Tasks.readProgress(d.userStatus, key);
-                    // anchor for the ticker: it extrapolates from here until the next beat
+                    if (prog > credited) {
+                        credited = prog;
+                        armSafetyTimer();
+                    }
+                    // anchor for the ticker: it extrapolates from here until the next beat. Quests
+                    // sharing a game are credited in turns, so theirs only move on real credit.
                     Logger.updateTask(q.id, {
                         name: t.name, type, cur: prog, max: t.target, status: "RUNNING",
-                        serverCur: prog, serverAt: Date.now()
+                        serverCur: prog, serverAt: seat?.shared() ? null : Date.now()
                     });
 
                     if (cleaned) return;
@@ -1970,7 +1995,8 @@
                         void (async () => {
                             try {
                                 await Tasks.finish(q, t);
-                                if (RUNTIME.running && !spoofReleased) await linger();
+                                // The tail belongs to the session, so only its last quest runs one.
+                                if (RUNTIME.running && !spoofReleased && !seat?.shared()) await linger();
                                 resolve();
                             } catch (error) {
                                 reject(error);
@@ -2034,10 +2060,9 @@
                                 Mods.StreamStore.getStreamerActiveStreamMetadata = Tasks._streamReal;
                             }
                         };
-                        if (Mods.StreamStore) Mods.StreamStore.getStreamerActiveStreamMetadata = () => ({ id: gameData.id, pid, sourceName: gameData.name });
+                        if (Mods.StreamStore) Mods.StreamStore.getStreamerActiveStreamMetadata = () => ({ id: game.id, pid: game.pid, sourceName: game.name });
                     } else {
-                        cleanupHook = () => Patcher.remove(game);
-                        Patcher.add(game);
+                        cleanupHook = () => seat?.leave();
                     }
                     if (!RUNTIME.running) { abort(); return; }
                     RUNTIME.cleanups.add(abort);
@@ -2045,15 +2070,11 @@
                     // Seed from progress the server already holds. Painting 0 here made a resumed
                     // quest look like it had restarted from scratch until the next heartbeat
                     // (~30s later) corrected it.
-                    const seeded = Tasks.readProgress(s, key);
-                    Logger.updateTask(q.id, { name: t.name, type, cur: seeded, max: t.target, status: "RUNNING" });
-                    Logger.log(`[Task] Started ${type}: ${gameData.name}`, "info");
+                    credited = Tasks.readProgress(s, key);
+                    Logger.updateTask(q.id, { name: t.name, type, cur: credited, max: t.target, status: "RUNNING" });
+                    Logger.log(`[Task] Started ${type}: ${game.name}`, "info");
                     if (cleaned || !RUNTIME.running) { abort(); return; }
-                    safetyTimer = setTimeout(() => {
-                        if (RUNTIME.running) Tasks.failTask(q, t, "Timeout exceeded (25m)");
-                        finish();
-                        resolve();
-                    }, SYS.MAX_TIME);
+                    armSafetyTimer();
                     armWatchdog();
                     subscribe(CONST.EVT.HEARTBEAT, check);
                     subscribe(CONST.EVT.HEARTBEAT_FAIL, onFail);
@@ -2885,6 +2906,62 @@
         return { submit, busy, close };
     };
 
+    // One play session of one game, shared by every quest of that game. The session takes the slot
+    // in the game lane and owns the fake process; keep in parity with gameSession.ts.
+    const createGameSession = ({ load, add, remove, isRunning, onError }) => {
+        const quests = new Set();
+        let game = null;
+        let opening = null;
+        let running = false;
+        let settle = () => {};
+        const settled = new Promise(resolve => { settle = resolve; });
+
+        // A quest counts from the moment it joins, not from when it reaches the process. One still
+        // being accepted keeps the process up while another finishes.
+        const needed = except => [...quests].some(quest => quest !== except && quest.isActive());
+
+        function open() {
+            // Discord looks for quests to credit when the running games change, so a quest accepted
+            // while the process is already up gets no heartbeat until the process is announced again.
+            if (game) add(game);
+            opening ??= load().then(loaded => {
+                // Stopped while the metadata was on its way.
+                if (!isRunning() || !needed()) return null;
+                game = loaded;
+                add(game);
+                return game;
+            });
+            return opening;
+        }
+
+        function leave(quest) {
+            quests.delete(quest);
+            if (!quests.size) settle();
+            if (!game || needed()) return;
+            const closing = game;
+            game = null;
+            remove(closing);
+        }
+
+        function start(quest) {
+            const seat = { open, shared: () => needed(quest), leave: () => leave(quest) };
+            void quest.run(seat).finally(() => leave(quest)).catch(onError);
+        }
+
+        function join(quest) {
+            quests.add(quest);
+            if (running) start(quest);
+        }
+
+        async function run() {
+            running = true;
+            quests.forEach(quest => start(quest));
+            await settled;
+        }
+
+        return { join, run, isActive: () => needed() };
+    };
+
     async function main() {
         Logger.init();
         if (!loadModules()) return Logger.log("[System] Failed to load Discord modules. Aborting.", "err");
@@ -2950,6 +3027,8 @@
             video: createSchedulerLane({ ...laneOptions, getLimit: () => 2 })
         };
         const lanesBusy = () => lanes.game.busy() || lanes.video.busy();
+        // the play session each game is in, or was last in, by application id
+        const sessions = new Map();
         RUNTIME.cleanups.add(() => { lanes.game.close(); lanes.video.close(); reserved.clear(); });
 
         let loopCount = 1;
@@ -3000,9 +3079,8 @@
                 }
 
                 const queues = { video: [], game: [] };
-                // issue #95: GAME quests that are the same app can all progress while one of them
-                // runs, so the cycle below says so instead of it looking like the limit was
-                // bypassed. Mirrors summarizeSharedGameQuests in the plugin's questConfig.ts.
+                // Every quest this scan scheduled, which the queues do not tell: quests of one game
+                // are a single entry there, and one that joins a running session is none.
                 const scheduledInfo = [];
 
                 active.forEach(initialQuest => {
@@ -3057,7 +3135,7 @@
                             status: "QUEUE", actionRequired: null
                         });
 
-                        const taskFunc = async () => {
+                        const taskFunc = async seat => {
                             // JIT enrollment (only if autoEnroll is true or user already enrolled)
                             if (!q.userStatus?.enrolledAt) {
                                 Logger.log(`[Enroll] Accepting quest: ${tInfo.name}`, "info");
@@ -3084,13 +3162,13 @@
                             if (type === "WATCH_VIDEO") return Tasks.VIDEO(q, tInfo, q.userStatus);
                             if (type === "ACHIEVEMENT") return Tasks.ACHIEVEMENT(q, tInfo);
                             const runner = type === "STREAM" ? Tasks.STREAM : (type === "ACTIVITY" ? Tasks.ACTIVITY : Tasks.GAME);
-                            return runner(q, tInfo, q.userStatus);
+                            return runner(q, tInfo, q.userStatus, seat);
                         };
 
                         reserved.add(q.id);
                         const scheduled = {
                             isActive: () => RUNTIME.running && reserved.has(q.id),
-                            run: async () => {
+                            run: async seat => {
                                 try {
                                     // The selected quest may have completed, expired, or been
                                     // enrolled manually since the scan that reserved it.
@@ -3114,7 +3192,7 @@
                                         return;
                                     }
                                     q = current;
-                                    await taskFunc();
+                                    await taskFunc(seat);
                                 }
                                 catch (error) {
                                     const status = Logger.tasks.get(q.id)?.status;
@@ -3125,7 +3203,24 @@
                                 } finally { reserved.delete(q.id); }
                             }
                         };
-                        if (type === "WATCH_VIDEO") queues.video.push(scheduled);
+                        if (type === "GAME") {
+                            const app = String(tInfo.appId);
+                            let session = sessions.get(app);
+                            // Without an active quest the lane has dropped the session, or is about
+                            // to. "0" is a quest that names no application, which matches no other.
+                            if (!session?.isActive() || app === "0") {
+                                session = createGameSession({
+                                    load: () => Tasks.createGame(tInfo.appId, tInfo.name),
+                                    add: game => Patcher.add(game),
+                                    remove: game => Patcher.remove(game),
+                                    isRunning: laneOptions.isRunning,
+                                    onError: laneOptions.onError
+                                });
+                                sessions.set(app, session);
+                                queues.game.push(session);
+                            }
+                            session.join(scheduled);
+                        } else if (type === "WATCH_VIDEO") queues.video.push(scheduled);
                         else queues.game.push(scheduled);
                         scheduledInfo.push({ appId: tInfo.appId, name: tInfo.name, type });
                     } catch (e) {
@@ -3133,11 +3228,13 @@
                     }
                 });
 
-                const totalTasks = queues.video.length + queues.game.length;
+                // Counted in quests. One that joined a running session is new work with nothing queued.
+                const totalTasks = scheduledInfo.length;
 
                 if (totalTasks > 0) {
                     Logger.log(`[Cycle] Starting loop #${loopCount}...`, "info");
-                    Logger.log(`[Cycle] Processing: ${queues.video.length} videos, ${queues.game.length} games.`, "info");
+                    Logger.log(`[Cycle] Processing: ${queues.video.length} videos, ${totalTasks - queues.video.length} games.`, "info");
+                    // Mirrors summarizeSharedGameQuests in the plugin's questConfig.ts (issue #95).
                     const sharedGames = new Map();
                     for (const s of scheduledInfo) {
                         if (s.type !== "GAME") continue;
@@ -3148,7 +3245,7 @@
                     }
                     for (const { name, count } of sharedGames.values()) {
                         if (count < 2) continue;
-                        Logger.log(`[Cycle] ${count} "${name}" quests are the same game. Discord can credit every accepted one while that game runs, so more than one may move even though the limit drives one at a time.`, "info");
+                        Logger.log(`[Cycle] ${count} "${name}" quests are the same game, so they share one play session and count as one game. Discord credits them in turns.`, "info");
                     }
                     lanes.game.submit(queues.game);
                     lanes.video.submit(queues.video);

@@ -67,6 +67,23 @@ test("snapshot reports the active lane limit and running/waiting membership", ()
     });
 });
 
+test("quests of one game share a slot, so the counters stay in the unit of the limit", () => {
+    const metadata = new SchedulerMetadata();
+    metadata.beginLane("game", 1);
+    const running = {}, waiting = {};
+
+    const snapshot = metadata.snapshot([
+        { ...task("a1", "game", true), slot: running },
+        { ...task("a2", "game", false), slot: running },
+        { ...task("b1", "game", false), slot: waiting },
+        { ...task("b2", "game", false), slot: waiting },
+        task("c", "game", false),
+    ]);
+
+    assert.deepEqual(snapshot.lanes.game, { limit: 1, running: 1, waiting: 2 });
+    assert.deepEqual(Object.values(snapshot.quests).map(quest => quest.state), ["running", "waiting", "waiting", "waiting", "waiting"]);
+});
+
 test("TaskControlRegistry transitions are reflected without a second scheduler ownership mirror", () => {
     const metadata = new SchedulerMetadata();
     const controls = new TaskControlRegistry();

@@ -114,8 +114,8 @@ Exposed in Vencord's plugin settings UI. Persisted via Vencord's `DataStore`.
 | Try to claim reward | `false` | `RUNTIME.autoClaim` (picker toggle) |
 | Hide activity | `false` | `CONFIG.HIDE_ACTIVITY`. Both turn Discord's own `status.showCurrentGame` off while quests run and restore it on stop. Needs `UserSettingsAPI`, which the plugin declares as a dependency. |
 | Play session tail | `2` | `CONFIG.PLAY_SESSION_TAIL_MIN`. Minutes a finished game quest keeps its spoofed process, randomised between 40% and 100% of the value, `0` to drop it on the heartbeat that crossed the target. Extends presence only: Discord ends the quest heartbeat itself on completion. |
-| Game concurrency | `1` | inferred from `runConcurrent(queues.game, 1)` |
-| Video concurrency | `2` | inferred from `runConcurrent(queues.video, 2)` |
+| Game concurrency | `1` | Games running at once, one in the userscript. Quests of the same game share one play session and count once. |
+| Video concurrency | `2` | Videos running at once, two in the userscript. |
 | Play sound | `false` | `RUNTIME.playSound` (picker toggle) |
 | Verbose logging | `false` | (debug logs). Raises Orion's debug messages to info level so they appear without switching the console to Verbose. |
 
@@ -131,6 +131,7 @@ discord-quest-completer/
 ├── settings.ts   # Vencord settings schema
 ├── orion.ts      # store loading, main cycle loop, dashboard registry
 ├── taskControl.ts     # per-quest task generations, cancellation and scoped cleanup
+├── gameSession.ts     # one fake process shared by the quests of a game
 ├── questTarget.ts     # pause/resume quest target resolution
 ├── questConfig.ts     # taskConfigV2 / legacy task helpers
 ├── heartbeatWatchdog.ts  # when a GAME/STREAM task stops waiting on Discord
