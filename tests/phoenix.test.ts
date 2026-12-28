@@ -37,18 +37,18 @@ const FREEZE = `(function freeze(value) {
     for (const { value: v, get, set } of Object.values(Object.getOwnPropertyDescriptors(value))) [v, get, set].forEach(freeze);
 })(globalThis)`;
 
-function apiQuest(id: string, key: string, target: number, name: string) {
+function apiQuest(id: string, key: string, target: number, name: string, app = `90${id}`) {
     return {
         id, traffic_metadata_sealed: "sealed", user_status: null as any,
         config: {
             expires_at: "2099-01-01T00:00:00Z", messages: { quest_name: name },
-            task_config_v2: { tasks: { [key]: { target, applications: [{ id: `90${id}` }] } } },
+            task_config_v2: { tasks: { [key]: { target, applications: [{ id: app }] } } },
             rewards_config: { rewards: [{ type: 4, orb_quantity: 700 }] },
         },
     };
 }
 
-function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUntil?: string; heartbeat?: { status: number; body: unknown; }; list?(now: number): number; } = {}) {
+function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUntil?: string; heartbeat?: { status: number; body: unknown; }; list?(now: number): number; enrollDelay?: number; } = {}) {
     let now = 0, userId = "42", lists = 0;
     const sleepers: { at: number; wake(): void; }[] = [];
     const sent: { path: string; body: any; at: number; }[] = [];
@@ -87,6 +87,7 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
                 const [, id, action] = path.match(/^\/quests\/(\d+)\/(.+)$/)!;
                 const quest = quests.find(q => q.id === id)!;
                 const [key, task] = Object.entries<any>(quest.config.task_config_v2.tasks)[0];
+                if (action === "enroll" && options.enrollDelay) await phoenix.sleep(options.enrollDelay);
                 if (action === "enroll") quest.user_status = { user_id: "42", quest_id: id, enrolled_at: "2026-12-27T00:00:00Z", completed_at: null, progress: {} };
                 else if (action === "heartbeat" && options.heartbeat) return reply(options.heartbeat.status, options.heartbeat.body);
                 else {
@@ -151,6 +152,22 @@ test("a video and a game quest complete through the unchanged engine", async () 
     assert.match(beats[0].body.executable_path, /^[^/]+\/[^/]+\.exe$/);
     assert.ok(host.logs.some(l => l.includes("All available quests are completed!")), host.logs.join("\n"));
     assert.deepEqual(host.logs.filter(l => l.startsWith("error")), []);
+});
+
+test("a quest accepted while its game is up is played by the same process", async () => {
+    const first = apiQuest(GAME, "PLAY_ON_DESKTOP", 180, "A game"), second = apiQuest("1003", "PLAY_ON_DESKTOP", 180, "Same game", `90${GAME}`);
+    first.user_status = { user_id: "42", quest_id: GAME, enrolled_at: "2026-12-27T00:00:00Z", completed_at: null, progress: {} };
+    const host = phoenixHost([first, second], { enrollDelay: 10_000 });
+    await host.run(1000);
+    await host.orion("start");
+    await host.run(10 * 60_000);
+
+    const beats = (id: string) => host.sent.filter(r => r.path === `/quests/${id}/heartbeat`);
+    const accepted = host.sent.find(r => r.path === "/quests/1003/enroll")!.at + 10_000;
+    assert.ok(beats(GAME)[0].at < accepted, "the game was already up");
+    assert.ok(beats("1003")[0].at - accepted < 5000, "and the new quest did not wait for another one");
+    assert.deepEqual([...new Set([...beats(GAME), ...beats("1003")].map(b => b.body.executable_path))].length, 1);
+    assert.ok(host.logs.some(l => l.includes("All available quests are completed!")), host.logs.join("\n"));
 });
 
 test("stopping takes the game down at once, and a restart within the minute keeps its own beats", async () => {
