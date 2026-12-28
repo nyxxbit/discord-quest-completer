@@ -29,7 +29,7 @@ const bundle = execSync([
 
 writeFileSync(outfile, `// @description Completes Discord Quests for you
 // @version ${version}
-// @author nyxxbit
+// @author syntt_
 // @platform desktop
 // @permissions discord
 ${bundle}`);
