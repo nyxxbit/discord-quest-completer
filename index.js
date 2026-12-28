@@ -31,7 +31,7 @@
     /* ── internal system limits (DO NOT EDIT) ─────────────────── */
 
     const SYS = Object.freeze({
-        MAX_TIME: 25 * 60 * 1000, // hard abort per task, from its last credit (25 min)
+        MAX_TIME: 25 * 60 * 1000, // hard abort per task (25 min), from the last credit for GAME/STREAM
         HEARTBEAT_GRACE: 90 * 1000, // GAME/STREAM: give up if Discord sends no heartbeat
         MAX_TASK_FAILURES: 5, // consecutive network failures
         MAX_RETRIES: 3, // 429/5xx transient error retries

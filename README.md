@@ -124,7 +124,7 @@ The plugin has the same options as real settings, plus auto-start, per-type conc
 | A quest this client cannot drive | Named in the log with the task keys it offered, then skipped for the rest of the run rather than picked up again on the next cycle. |
 | 5 consecutive failures on one task | That task is abandoned, the rest keep going. |
 | A game quest gets nothing from Discord for 90s | Aborted with a reason, instead of sitting there until the timeout. A beat that Discord tried and failed is not silence: it resets the wait, and five in a row is what gives up. |
-| 25 minutes on a game quest without any credit | Hard stop, next quest. Counted from the last credit, since several quests of one game are credited in turns. |
+| 25 minutes on one task | Hard stop, next quest. A game quest counts them from its last credit, since quests of the same game are credited in turns. |
 | Auto-claim fails | A CLAIM button appears on the task card. |
 | A crash | The re-entry lock is released and every patch is reverted, so you can paste again without reloading. |
 
