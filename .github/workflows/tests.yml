@@ -11,6 +11,8 @@ on:
     paths:
       - "*.ts"
       - "tests/**/*.ts"
+      - "phoenix/**"
+      - "tools/build-phoenix.mjs"
       - "index.js"
       - "tools/orion-relay/**"
       - "tools/tests/relay-regression.py"
@@ -20,6 +22,8 @@ on:
     paths:
       - "*.ts"
       - "tests/**/*.ts"
+      - "phoenix/**"
+      - "tools/build-phoenix.mjs"
       - "index.js"
       - "tools/orion-relay/**"
       - "tools/tests/relay-regression.py"

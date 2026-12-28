@@ -1,0 +1,209 @@
+/*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 nyxxbit
+ * SPDX-License-Identifier: MIT
+ */
+
+/*
+ * Runs the built Phoenix plugin, the file a user installs, in a bare realm like Sunbird's QuickJS:
+ * no timers, no console, no AbortController. `phoenix` is the only global it gets, backed by a
+ * small quest server on a virtual clock.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const dir = mkdtempSync(join(tmpdir(), "orion-phoenix-"));
+let bundle = "";
+before(() => {
+    const file = join(dir, "orion.js");
+    execFileSync(process.execPath, [fileURLToPath(new URL("../tools/build-phoenix.mjs", import.meta.url)), file]);
+    bundle = readFileSync(file, "utf8");
+});
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const VIDEO = "1001", GAME = "1002";
+
+function apiQuest(id: string, key: string, target: number, name: string) {
+    return {
+        id, traffic_metadata_sealed: "sealed", user_status: null as any,
+        config: {
+            expires_at: "2099-01-01T00:00:00Z", messages: { quest_name: name },
+            task_config_v2: { tasks: { [key]: { target, applications: [{ id: `90${id}` }] } } },
+            rewards_config: { rewards: [{ type: 4, orb_quantity: 700 }] },
+        },
+    };
+}
+
+function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUntil?: string; heartbeat?: { status: number; body: unknown; }; list?(now: number): number; } = {}) {
+    let now = 0, userId = "42", lists = 0;
+    const sleepers: { at: number; wake(): void; }[] = [];
+    const sent: { path: string; body: any; at: number; }[] = [];
+    const logs: string[] = [];
+    let command: any, unload = () => { }, switched = (_id: string) => { };
+    const lastBeat = new Map<string, number>();
+
+    const reply = (status: number, body: unknown) => ({ status, ok: status < 300, json: () => structuredClone(body) });
+    const log = (level: string) => (...args: any[]) => { logs.push(`${level} ${args.map(a => a?.stack ?? String(a)).join(" ")}`); };
+
+    const phoenix = {
+        platform: "windows",
+        log: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
+        sleep: (ms: number) => new Promise<void>(wake => sleepers.push({ at: now + ms, wake })),
+        here: () => ({ userId, channelId: "7", guildId: null }),
+        onAccountSwitch(fn: (id: string) => void) { switched = fn; }, onUnload(fn: () => void) { unload = fn; },
+        storage: { get: () => undefined, set() { }, delete() { } },
+        settings: { define: (schema: Record<string, any>) => Object.fromEntries(Object.entries(schema).map(([k, s]) => [k, s.default])) },
+        commands: { register: (c: any) => { command = c; } },
+        discord: {
+            onResponse() { },
+            async get(path: string) {
+                if (path === "/quests/@me") {
+                    lists++;
+                    const status = options.list?.(now) ?? 200;
+                    return reply(status, status < 300 ? { quests, quest_enrollment_blocked_until: options.blockedUntil ?? null } : { message: "no" });
+                }
+                if (path === "/users/@me/channels") return reply(200, [{ id: "555" }]);
+                return reply(200, []);
+            },
+            async post(path: string, body: any) {
+                sent.push({ path, body: structuredClone(body), at: now });
+                const [, id, action] = path.match(/^\/quests\/(\d+)\/(.+)$/)!;
+                const quest = quests.find(q => q.id === id)!;
+                const [key, task] = Object.entries<any>(quest.config.task_config_v2.tasks)[0];
+                if (action === "enroll") quest.user_status = { user_id: "42", quest_id: id, enrolled_at: "2026-12-27T00:00:00Z", completed_at: null, progress: {} };
+                else if (action === "heartbeat" && options.heartbeat) return reply(options.heartbeat.status, options.heartbeat.body);
+                else {
+                    const value = action === "video-progress" ? body.timestamp : (quest.user_status.progress[key]?.value ?? 0) + (now - (lastBeat.get(id) ?? now)) / 1000;
+                    lastBeat.set(id, now);
+                    quest.user_status.progress = { [key]: { value: Math.min(task.target, value) } };
+                    if (value >= task.target) quest.user_status.completed_at = "2026-12-27T01:00:00Z";
+                }
+                return reply(200, quest.user_status);
+            },
+        },
+    };
+
+    // V8 gives every realm these two. QuickJS has neither.
+    vm.runInContext(`delete globalThis.console; delete globalThis.Intl;\n${bundle}`, vm.createContext({ phoenix }));
+    const settle = () => new Promise<void>(resolve => { setImmediate(resolve); });
+    async function run(ms: number) {
+        const until = now + ms;
+        for (let n = 0; n < 4; n++) await settle();
+        for (;;) {
+            const next = sleepers.sort((a, b) => a.at - b.at)[0];
+            if (!next || next.at > until) break;
+            sleepers.shift();
+            now = next.at;
+            next.wake();
+            await settle();
+        }
+        now = until;
+    }
+    async function orion(action: string) {
+        let text = "";
+        const done = command.execute(action, { channelId: "7", options: { action }, reply: (t: string) => { text = t; } });
+        await run(2000);
+        await done;
+        return text;
+    }
+    const switchTo = (id: string) => { userId = id; switched(id); };
+    return { run, orion, sent, logs, command, switchTo, unload: () => unload(), lists: () => lists };
+}
+
+test("a video and a game quest complete through the unchanged engine", async () => {
+    const host = phoenixHost([apiQuest(VIDEO, "WATCH_VIDEO", 30, "A video"), apiQuest(GAME, "PLAY_ON_DESKTOP", 120, "A game")]);
+    await host.run(1000);
+    assert.match(await host.orion("start"), /start/i);
+    await host.run(10 * 60_000);
+
+    const to = (id: string, action: string) => host.sent.filter(r => r.path === `/quests/${id}/${action}`);
+    assert.deepEqual(to(GAME, "enroll").map(r => r.body), [{ location: 11, is_targeted: false, metadata_sealed: null, traffic_metadata_sealed: "sealed" }]);
+    assert.equal(to(VIDEO, "enroll").length, 1);
+    assert.equal(to(VIDEO, "video-progress").at(-1)!.body.timestamp, 30);
+
+    const beats = to(GAME, "heartbeat");
+    assert.deepEqual(beats.map(b => b.body.terminal), [false, false, false, true], "beats until the target, then one terminal beat");
+    assert.equal(beats[1].at - beats[0].at, 60_000);
+    assert.equal(beats[0].body.application_id, `90${GAME}`);
+    assert.match(beats[0].body.executable_path, /^[^/]+\/[^/]+\.exe$/);
+    assert.ok(host.logs.some(l => l.includes("All available quests are completed!")), host.logs.join("\n"));
+    assert.deepEqual(host.logs.filter(l => l.startsWith("error")), []);
+});
+
+test("stopping takes the game down at once, and a restart within the minute keeps its own beats", async () => {
+    const host = phoenixHost([apiQuest(GAME, "PLAY_ON_DESKTOP", 900, "A game")]);
+    await host.run(1000);
+    await host.orion("start");
+    await host.run(3 * 60_000 + 10_000);
+    assert.match(await host.orion("status"), /A game/);
+    await host.orion("stop");
+    assert.equal(host.sent.at(-1)!.body.terminal, true);
+
+    const stopped = host.sent.length;
+    await host.orion("start");
+    await host.run(2 * 60_000);
+    assert.deepEqual(host.sent.slice(stopped).map(r => r.body.terminal), [false, false, false]);
+    await host.orion("stop");
+    const count = host.sent.length;
+    await host.run(10 * 60_000);
+    assert.equal(host.sent.length, count);
+});
+
+test("switching accounts ends the run without a request as the new account", async () => {
+    const host = phoenixHost([apiQuest(GAME, "PLAY_ON_DESKTOP", 900, "A game")]);
+    await host.run(1000);
+    await host.orion("start");
+    await host.run(60_000);
+    const count = host.sent.length;
+    assert.equal(host.sent.at(-1)!.body.terminal, false, "the game is running");
+    host.switchTo("43");
+    await host.run(10 * 60_000);
+    assert.equal(host.sent.length, count);
+});
+
+test("the quest list is asked for until the client is ready, and an answer ends the wait", async () => {
+    const early = phoenixHost([apiQuest(VIDEO, "WATCH_VIDEO", 30, "A video")], { list(now) { if (now < 12_000) throw new Error("no request yet"); return 200; } });
+    await early.run(60_000);
+    assert.equal(early.lists(), 4);
+    assert.match(await early.orion("start"), /start/i);
+
+    const refused = phoenixHost([], { list: () => 403 });
+    await refused.run(60_000);
+    assert.equal(refused.lists(), 1);
+});
+
+test("a refused heartbeat gives up with Discord's reason", async () => {
+    const host = phoenixHost([apiQuest(GAME, "PLAY_ON_DESKTOP", 900, "A game")], { heartbeat: { status: 401, body: { message: "Unauthorized", code: 40001 } } });
+    await host.run(1000);
+    await host.orion("start");
+    await host.run(10 * 60_000);
+    assert.ok(host.logs.some(l => l.includes("HTTP 401, code 40001, Unauthorized")), host.logs.join("\n"));
+    assert.ok(host.logs.some(l => l.includes("Nothing left to run. 1 failed.")), host.logs.join("\n"));
+});
+
+test("nothing is accepted while Discord blocks new quests", async () => {
+    const host = phoenixHost([apiQuest(VIDEO, "WATCH_VIDEO", 30, "A video")], { blockedUntil: "2099-01-01T00:00:00Z" });
+    await host.run(1000);
+    assert.match(await host.orion("start"), /1 quest\(s\) wait until/);
+    await host.run(5 * 60_000);
+    assert.deepEqual(host.sent, []);
+});
+
+test("the command declares only what Sunbird accepts, and unloading stops the engine", async () => {
+    const host = phoenixHost([apiQuest(GAME, "PLAY_ON_DESKTOP", 900, "A game")]);
+    assert.deepEqual(Array.from(host.command.options, (o: any) => [o.name, o.type, !!o.required]), [["action", "text", true], ["quest", "text", false]]);
+    await host.run(1000);
+    await host.orion("start");
+    await host.run(60_000);
+    host.unload();
+    const count = host.sent.length;
+    assert.equal(host.sent.at(-1)!.body.terminal, true, "the game was running and came down");
+    await host.run(10 * 60_000);
+    assert.equal(host.sent.length, count);
+});
