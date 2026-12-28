@@ -79,7 +79,7 @@ export const settings = definePluginSettings({
     gameConcurrency: {
         type: OptionType.SLIDER,
         description:
-            "Parallel game quests. Values above 1 risk detection, so keep it at 1 unless you know what you're doing. Read when a lane becomes active, so a change applies after that lane drains rather than to tasks already in flight.",
+            "Games running at the same time. Quests of the same game share one play session and count once. Values above 1 risk detection, so keep it at 1 unless you know what you're doing. Read when a lane becomes active, so a change applies after that lane drains rather than to tasks already in flight.",
         markers: [1, 2, 3],
         stickToMarkers: true,
         default: 1,

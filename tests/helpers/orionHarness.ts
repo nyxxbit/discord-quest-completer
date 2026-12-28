@@ -10,9 +10,10 @@
  */
 import { createRequire } from "node:module";
 
+import { createGameSession, type GameSeat } from "../../gameSession";
 import { isQuestExpired, selectTaskFamily, taskEntries } from "../../questConfig";
 import type { TaskLifecycle } from "../../taskControl";
-import type { Quest, TaskInfo } from "../../types";
+import type { FakeGame, Quest, TaskInfo } from "../../types";
 
 type Engine = typeof import("../../orion");
 type ExclusionEngine = Engine & {
@@ -22,11 +23,11 @@ type ExclusionEngine = Engine & {
 type Controlled = TaskInfo & { generation: number; };
 type Worker = { id: string; generation: number; signal: AbortSignal | null; finish(): void; interrupt(): void; };
 type FakeSleep = { ms: number; finish(): void; };
-export function fakeQuest(id: string, lane: "game" | "video" = "video", enrolled = true): Quest {
+export function fakeQuest(id: string, lane: "game" | "video" = "video", enrolled = true, app = "app-" + id): Quest {
     const key = lane === "game" ? "PLAY_ON_DESKTOP" : "WATCH_VIDEO";
     return {
         id,
-        config: { application: { id: "app-" + id }, messages: { questName: id }, taskConfig: { tasks: { [key]: { target: 60 } } } },
+        config: { application: { id: app }, messages: { questName: id }, taskConfig: { tasks: { [key]: { target: 60 } } } },
         userStatus: enrolled ? { enrolledAt: "2026-01-01T00:00:00Z" } : {},
     };
 }
@@ -57,6 +58,8 @@ export function createOrionHarness(quests: Quest[] = []) {
     const starts: Worker[] = [];
     const requests: string[] = [];
     const errors: unknown[][] = [];
+    /** The game processes up right now. */
+    const processes: FakeGame[] = [];
     const logs: { level: string; message: string; }[] = [];
     const runPromises: Promise<void>[] = [];
     class MockTaskRunner {
@@ -79,7 +82,19 @@ export function createOrionHarness(quests: Quest[] = []) {
         async claimReward(id: string) { requests.push("claim:" + id); return {}; }
         failTask(q: Quest, _t: TaskInfo, reason: string) { throw Error(q.id + ": " + reason); }
         VIDEO(q: Quest, t: Controlled) { return this.run(q, t); }
-        GAME(q: Quest, t: Controlled) { return this.run(q, t); }
+        createSession(id: string | number, _name: string, isRunning: () => boolean) {
+            return createGameSession({
+                load: async () => ({ id }) as FakeGame,
+                add: game => { if (!processes.includes(game)) processes.push(game); },
+                remove: game => { processes.splice(processes.indexOf(game), 1); },
+                isRunning,
+                onError: error => errors.push([error]),
+            });
+        }
+        async GAME(q: Quest, t: Controlled, seat: GameSeat) {
+            if (!await seat.open() || !this.life.addCleanup(q.id, t.generation, seat.leave)) return;
+            await this.run(q, t);
+        }
         STREAM(q: Quest, t: Controlled) { return this.run(q, t); }
         ACTIVITY(q: Quest, t: Controlled) { return this.run(q, t); }
         ACHIEVEMENT(q: Quest, t: Controlled) { return this.run(q, t); }
@@ -189,5 +204,5 @@ export function createOrionHarness(quests: Quest[] = []) {
         for (let n = 0; n < 4; n++) await advance();
         await Promise.all(runPromises);
     }
-    return { engine, state, store, settings: settings.store, starts, requests, errors, logs, sleepers, advance, start, dispose, loadPlugin, notifyAccount };
+    return { engine, state, store, settings: settings.store, starts, requests, errors, processes, logs, sleepers, advance, start, dispose, loadPlugin, notifyAccount };
 }

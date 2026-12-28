@@ -233,12 +233,11 @@ export function summarizeRun(outcomes: Map<string, QuestOutcome>, waiting = 0): 
  * Message lines for quests that share one game.
  *
  * Several quests can be the same game (same application id, usually one quest offered per
- * region). Discord credits play time to the enrolled quests of that game while it runs, so more
- * than one can move even though the scheduler only ever drives one at a time. Issue #95 read that
- * as the concurrency limit being bypassed, so the run says plainly that it is not. It does not
- * promise they finish together: measured live, the credit rotates between them, their values
- * diverge, and a quest not yet accepted gets none. Only GAME quests share this way, since the
- * shared signal is play time; WATCH_VIDEO, STREAM, ACTIVITY and ACHIEVEMENT each progress per quest.
+ * region). They run in one play session that takes one slot, so several move under a limit of
+ * one, which issue #95 read as the limit being bypassed. The line does not promise they finish
+ * together: measured live, the credit rotates between them and their values diverge. Only GAME
+ * quests share this way, since the shared signal is play time; WATCH_VIDEO, STREAM, ACTIVITY and
+ * ACHIEVEMENT each progress per quest.
  */
 export function summarizeSharedGameQuests(
     tasks: ReadonlyArray<{ appId: string | number; name: string; type: string; }>,
@@ -256,7 +255,7 @@ export function summarizeSharedGameQuests(
     const lines: string[] = [];
     for (const { name, count } of groups.values()) {
         if (count < 2) continue;
-        lines.push(`${count} "${name}" quests are the same game. Discord can credit every accepted one while that game runs, so more than one may move even though the limit drives one at a time.`);
+        lines.push(`${count} "${name}" quests are the same game, so they share one play session and count as one game. Discord credits them in turns.`);
     }
     return lines;
 }

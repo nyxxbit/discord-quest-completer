@@ -34,6 +34,7 @@ OrionQuest/
 │
 │   # Vencord-free logic, extracted so it can be unit tested (see tests/ below)
 ├── taskControl.ts                 # per-quest generations, cancellation, cleanup registry
+├── gameSession.ts                 # one fake process shared by the quests of a game
 ├── schedulerMetadata.ts           # lane assignment + the scheduler snapshot companions read
 ├── heartbeatWatchdog.ts           # when to give up on a GAME/STREAM quest
 ├── questConfig.ts                 # task selection, blockers, run summaries
@@ -224,7 +225,7 @@ Every long-running subscription (Dispatcher events, safety timers, patched store
 
 All already in code, not proposals:
 
-- **JIT enrollment** (v4.4): quests enrolled one at a time right before execution. Both engines can turn it off (`autoEnroll`), which leaves quests you have not accepted untouched and pending until you accept them in Discord yourself.
+- **JIT enrollment** (v4.4): quests are accepted right before execution, not when they are found. Quests of one game start together, since they share its play session. Both engines can turn it off (`autoEnroll`), which leaves quests you have not accepted untouched and pending until you accept them in Discord yourself.
 - **Enrollment block**: when Discord stops accepting new quests on an account, the quest list carries `quest_enrollment_blocked_until`. It covers accepting and nothing else, accepted quests keep earning credit through it, so both engines read it on every scan, keep running what is accepted, leave the rest alone and report the date.
 - **Randomized intervals**: every polling/heartbeat loop uses `rnd(min,max)` ranges.
 - **Realistic PIDs** for injected games (multiples of 4).
@@ -301,6 +302,12 @@ See `CONTRIBUTING.md` in the repo root.
 ### Run-owned scheduler lanes
 
 The plugin scans QuestStore independently of worker settlement. Each lane owns its queue, live worker slots and startup stagger across scans; enrollment while another quest is active can enter an available slot on the next scan without restarting the engine. Queued tasks re-read their current store entry, task identity and account restrictions at launch, so work that completed, expired, became ineligible or changed during the wait is not dispatched from a stale snapshot. A suspension or enrollment block that appears between scans prevents another queued worker from starting; the next scan performs the normal engine stop. Lane membership checks generation ownership only; the dispatch gate checks account identity and releases ineligible reservations. This distinction prevents a temporary account mismatch observed by a lane (before the next scan or UserStore notification) from stranding a QUEUE row with an unstarted generation. Existing task generations remain the authority for deduplication and cancellation, and a lane's limit is captured when it becomes active until it drains. Stop closes both pools, and stale lane metadata tokens cannot clear a replacement run. Completion waits for live lanes to settle before summarizing. The userscript mirrors the lane mechanism with a run-local reservation set and retains its explicit opt-in inter-batch delay semantics. No request cadence or concurrency defaults change.
+
+What a game slot holds is a play session, not a quest. Quests of the same application share one session: one metadata request, one fake process, one pid, and one slot out of `gameConcurrency`. Running them one after the other cost a process each and still left the first one unfinished, because Discord credits the accepted quests of an app in turns for as long as any process of that app is up. The session owns the process rather than counting who added it, so a quest that is paused, or fails, while the metadata is still loading cannot take the process away from the others. It comes down when the last quest leaves, and only that last quest runs the play session tail. A quest found by a later scan joins the session that is already up instead of queueing behind it.
+
+Discord decides which quests get a heartbeat when its list of running games changes, not when a quest is accepted. A quest accepted while its game is already up would wait for a heartbeat that never comes, so the session announces the same process again when a quest joins, as an empty change. The 25 minute limit counts from a quest's last credit, since one waiting its turn is healthy long after 25 minutes.
+
+In the scheduler snapshot the `game` lane counts sessions in both `running` and `waiting`, the unit `limit` is in, while `quests` still lists every quest. The two can differ by design, and a counter is never larger than the number of quests in that state.
 
 Idle scans are debug-only. Normal cycle start, processing and completion events describe scans submitting new work; empty scans do not emit those companion events. Errors, restriction warnings, run summaries and the userscript's configured delay notices remain visible.
 ### Optional companion quest exclusions (Vencord plugin)
