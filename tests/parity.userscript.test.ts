@@ -326,6 +326,7 @@ for (const [name, make] of [["plugin", createGameSession], ["userscript", us.cre
             load: () => { calls.push("load"); return new Promise(resolve => { loaded = () => resolve({ name: "game" } as FakeGame); }); },
             add: game => calls.push("add " + game.name),
             remove: game => calls.push("remove " + game.name),
+            tail: () => 100,
             isRunning: () => state.running,
             onError: error => errors.push(error),
         });
@@ -342,8 +343,12 @@ for (const [name, make] of [["plugin", createGameSession], ["userscript", us.cre
                     return new Promise<void>((resolve, reject) => { quest.end = resolve; quest.fail = reject; }).finally(() => { quest.active = false; });
                 },
             });
-            /** Pause and Stop deactivate the quest first and give the seat up right after. */
-            return Object.assign(quest, { open, cancel: () => { quest.active = false; quest.seat.leave(); quest.end(); } });
+            return Object.assign(quest, {
+                open,
+                /** Pause and Stop deactivate the quest first and give the seat up right after. */
+                cancel: () => { quest.active = false; quest.seat.leave(); },
+                complete: () => quest.seat.complete().then(quest.end),
+            });
         }
         const run = () => { void session.run().then(() => { state.ended = true; }); };
         return { calls, errors, state, session, join, run, load: async () => { loaded(); await flush(); } };
@@ -361,7 +366,6 @@ for (const [name, make] of [["plugin", createGameSession], ["userscript", us.cre
         await flush();
         assert.deepEqual(h.calls, ["load", "add game"]);
         assert.equal(h.state.ended, false);
-        assert.equal(b.seat.shared(), false);
         b.end();
         await flush();
         assert.deepEqual(h.calls, ["load", "add game", "remove game"]);
@@ -399,9 +403,9 @@ for (const [name, make] of [["plugin", createGameSession], ["userscript", us.cre
         const a = h.join(), late = h.join(false);
         h.run();
         await h.load();
-        assert.equal(a.seat.shared(), true);
-        a.end();
+        void a.complete();
         await flush();
+        assert.equal(a.active, false);
         assert.deepEqual(h.calls, ["load", "add game"]);
         await late.open();
         assert.deepEqual(h.calls, ["load", "add game", "add game"], "Discord gives it no heartbeat otherwise");
@@ -419,6 +423,48 @@ for (const [name, make] of [["plugin", createGameSession], ["userscript", us.cre
         await flush();
         assert.equal(h.state.ended, false);
         assert.equal(h.calls.includes("remove game"), false);
+    });
+
+    test(`${name}: the session has one tail, counted from its last completion`, async t => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const h = fixture();
+        const a = h.join(), b = h.join();
+        h.run();
+        await h.load();
+        void a.complete(); void b.complete();
+        await flush();
+        assert.deepEqual([a.active, b.active], [false, true], "of two that complete together, the last one waits");
+        t.mock.timers.tick(90);
+        const c = h.join();
+        await flush();
+        assert.equal(b.active, false, "nobody waits while the game is being played");
+        t.mock.timers.tick(90);
+        void c.complete();
+        t.mock.timers.tick(99);
+        await flush();
+        assert.deepEqual(h.calls, ["load", "add game", "add game"]);
+        assert.equal(h.state.ended, false, "the slot is taken until the tail is over");
+        t.mock.timers.tick(1);
+        await flush();
+        assert.deepEqual(h.calls, ["load", "add game", "add game", "remove game"]);
+        assert.equal(h.state.ended, true);
+    });
+
+    test(`${name}: Stop during the tail drops the process at once and lets the quest settle`, async t => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const h = fixture();
+        const a = h.join();
+        h.run();
+        await h.load();
+        let settled = false;
+        void a.complete().then(() => { settled = true; });
+        await flush();
+        assert.equal(settled, false);
+        a.cancel();
+        assert.deepEqual(h.calls, ["load", "add game", "remove game"]);
+        await flush();
+        assert.equal(settled, true);
+        assert.equal(h.state.ended, true);
     });
 
     test(`${name}: one quest failing is reported and leaves the others playing`, async () => {

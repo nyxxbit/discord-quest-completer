@@ -102,7 +102,7 @@ function fixture(options: { onSubscribe?: (event: string, cancel: () => void) =>
     if (options.sibling) play(options.sibling);
     void session.run();
     return {
-        registry, control, cancel, work: done(), attempts, progress,
+        registry, control, cancel, play, work: done(), attempts, progress,
         claimed: () => claimed,
         streamed: () => stores.StreamStore.getStreamerActiveStreamMetadata().sourceName,
         listenerCount: () => [...listeners.values()].reduce((sum, v) => sum + v.size, 0),
@@ -183,6 +183,25 @@ test("the play session tail runs once, after the last quest of the game", async 
     t.mock.timers.tick(60_000 * 0.4);
     await flush();
     assert.deepEqual(h.counts(), { adds: 1, removes: 1, completeCalls: 2, settled: true });
+});
+
+test("a quest that joins during the tail gets one of its own when it completes", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = fixture({ tail: 1 });
+    await flush();
+    h.heartbeat();
+    await flush();
+    t.mock.timers.tick(20_000);
+    h.play("late");
+    await flush();
+    h.heartbeat("late");
+    await flush();
+    t.mock.timers.tick(60_000 * 0.4 - 1);
+    await flush();
+    assert.equal(h.counts().removes, 0, "the tail counts from the last completion, not from the first");
+    t.mock.timers.tick(1);
+    await flush();
+    assert.deepEqual(h.counts(), { adds: 2, removes: 1, completeCalls: 2, settled: true });
 });
 
 test("a session whose last quest is paused ends without a tail", async t => {
