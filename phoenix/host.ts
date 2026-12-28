@@ -184,23 +184,28 @@ phoenix.discord.onResponse({ pathPrefix: "/quests/" }, (res: any) => { if (res.s
 
 // ---- Settings ----------------------------------------------------------------------------
 
-export const OptionType = { BOOLEAN: "switch", SLIDER: "slider" } as const;
+/** A list for every slider: Sunbird 0.8.9 takes the client down when one settings page holds two sliders or number fields. */
+export const OptionType = { BOOLEAN: "switch", SLIDER: "select" } as const;
 export const SettingsStore = { addChangeListener() { }, removeChangeListener() { } };
 
 /** Settings with nothing to act on here: Phoenix shows no game status, plays no sound, and has no achievement support yet. */
 const FIXED = { hideActivity: false, playSessionTail: 0, playSound: false, achievementBypass: false };
 
 export function definePluginSettings(schema: Record<string, any>) {
-    const shown = Object.entries(schema).filter(([key]) => !(key in FIXED)).map(([key, s]) => [key, {
+    const shown = Object.entries(schema).filter(([key]) => !(key in FIXED));
+    const chosen = phoenix.settings.define(Object.fromEntries(shown.map(([key, s]) => [key, {
         type: s.type,
         title: key.replace(/^./, c => c.toUpperCase()).replace(/([a-z])([A-Z])/g, "$1 $2"),
         description: s.description,
-        default: s.default,
+        default: s.markers ? String(s.default) : s.default,
         ...(s.onChange && { onChange: s.onChange }),
-        ...(s.markers && { min: s.markers[0], max: s.markers[s.markers.length - 1], step: 1 }),
-    }]);
+        ...(s.markers && { options: s.markers.map((value: number) => ({ value: String(value) })) }),
+    }])));
     // Sunbird's object reads the user's current choice on every access, so it stays the source behind FIXED.
-    return { pluginName: "OrionQuests", store: Object.assign(Object.create(phoenix.settings.define(Object.fromEntries(shown))), FIXED) };
+    const store = Object.assign(Object.create(chosen), FIXED);
+    // A list reads back as text, which the engine would take for no limit set.
+    for (const [key, s] of shown) if (s.markers) Object.defineProperty(store, key, { get: () => Number(chosen[key]) });
+    return { pluginName: "OrionQuests", store };
 }
 
 export const get = async (key: string) => phoenix.storage.get(key);
@@ -213,7 +218,8 @@ export const getUserSettingLazy = () => undefined;
 export const ApplicationCommandInputType = { BUILT_IN: 0 };
 export const ApplicationCommandOptionType = { STRING: "text" };
 
-export const replies = new Map<string, (text: string) => void>();
-export const sendBotMessage = (channelId: string, { content }: { content: string; }) => replies.get(channelId)?.(content);
+/** Not the command's own reply(): on desktop that is a notice with no Markdown, gone before a status list is read. */
+export const sendBotMessage = (channelId: string, { content }: { content: string; }) =>
+    phoenix.messages.addLocal(channelId, content, { author: "Orion", guildId: phoenix.here().guildId });
 
 export default <T>(plugin: T): T => plugin;

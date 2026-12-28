@@ -53,21 +53,24 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
     const sleepers: { at: number; wake(): void; }[] = [];
     const sent: { path: string; body: any; at: number; }[] = [];
     const logs: string[] = [];
+    const messages: string[] = [];
+    let schema: Record<string, any> = {};
     let command: any, unload = () => { }, switched = (_id: string) => { };
     const lastBeat = new Map<string, number>();
 
     const reply = (status: number, body: unknown) => ({ status, ok: status < 300, json: () => structuredClone(body) });
     const log = (level: string) => (...args: any[]) => { logs.push(`${level} ${args.map(a => typeof a === "string" ? a : JSON.stringify(a)).join(" ")}`); };
 
-    const phoenix = {
+    const phoenix: any = {
         platform: "windows",
         log: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
         sleep: (ms: number) => new Promise<void>(wake => sleepers.push({ at: now + ms, wake })),
         here: () => ({ userId, channelId: "7", guildId: null }),
         onAccountSwitch(fn: (id: string) => void) { switched = fn; }, onUnload(fn: () => void) { unload = fn; },
         storage: { get: () => undefined, set() { }, delete() { } },
-        settings: { define: (schema: Record<string, any>) => Object.fromEntries(Object.entries(schema).map(([k, s]) => [k, s.default])) },
+        settings: { define(s: Record<string, any>) { schema = s; return Object.fromEntries(Object.entries(s).map(([key, { default: value }]) => [key, value])); } },
         commands: { register: (c: any) => { command = c; } },
+        messages: { addLocal(channelId: string, content: string) { assert.equal(channelId, "7"); messages.push(content); } },
         discord: {
             onResponse() { },
             async get(path: string) {
@@ -97,6 +100,10 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
         },
     };
 
+    // Sunbird leaves out what the header does not declare.
+    const granted = bundle.match(/^\/\/ @permissions (.+)$/m)![1].split(" ");
+    for (const name of ["discord", "messages"]) if (!granted.includes(name)) delete phoenix[name];
+
     const realm = vm.createContext(vm.constants.DONT_CONTEXTIFY as any);
     // V8 gives every realm the first two and QuickJS has neither. QuickJS has the third and V8 leaves it to Node.
     delete realm.console; delete realm.Intl; realm.queueMicrotask = queueMicrotask;
@@ -117,14 +124,13 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
         now = until;
     }
     async function orion(action: string) {
-        let text = "";
-        const done = command.execute(action, { channelId: "7", options: { action }, reply: (t: string) => { text = t; } });
+        const done = command.execute(action, { channelId: "7", options: { action } });
         await run(2000);
         await done;
-        return text;
+        return messages.at(-1) ?? "";
     }
     const switchTo = (id: string) => { userId = id; switched(id); };
-    return { run, orion, sent, logs, command, switchTo, unload: () => unload(), lists: () => lists };
+    return { run, orion, sent, logs, schema, command, switchTo, unload: () => unload(), lists: () => lists };
 }
 
 test("a video and a game quest complete through the unchanged engine", async () => {
@@ -226,4 +232,17 @@ test("an Error reaches Sunbird's log as text", async () => {
     console.error("Fatal:", new Error("boom"));
     assert.equal(lines[0][0], "Fatal:");
     assert.match(String(lines[0][1]), /^Error: boom/);
+});
+
+test("the settings page is safe to open, and its lists still size the lanes", async () => {
+    const other = `${VIDEO}1`;
+    const host = phoenixHost([apiQuest(VIDEO, "WATCH_VIDEO", 60, "A video"), apiQuest(other, "WATCH_VIDEO", 60, "Another video")]);
+    assert.deepEqual(new Set(Object.values(host.schema).map(s => s.type)), new Set(["switch", "select"]));
+    await host.run(1000);
+    await host.orion("start");
+    await host.run(5 * 60_000);
+    const beats = (id: string) => host.sent.flatMap((s, i) => s.path === `/quests/${id}/video-progress` ? [i] : []);
+    const [a, b] = [beats(VIDEO), beats(other)];
+    assert.ok(a.length && b.length, "both videos ran");
+    assert.ok(a[0] < b.at(-1)! && b[0] < a.at(-1)!, "the default of two videos at a time was lost");
 });

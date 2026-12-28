@@ -22,7 +22,7 @@ const vencord = ["@api/Commands", "@api/DataStore", "@api/Settings", "@api/UserS
 const defines = { IS_DISCORD_DESKTOP: true, IS_VESKTOP: false, "VencordNative.pluginHelpers.OrionQuests": "undefined" };
 
 const bundle = execSync([
-    "npx --yes esbuild@0.25.12 phoenix/index.ts --bundle --format=iife --target=es2020 --log-level=warning",
+    "npx --yes esbuild@0.28.2 phoenix/index.ts --bundle --format=iife --target=es2020 --log-level=warning",
     ...vencord.map(name => `--alias:${name}=./phoenix/host.ts`),
     "--inject:./phoenix/globals.ts",
     ...Object.entries(defines).map(([name, value]) => `--define:${name}=${value}`),
@@ -32,6 +32,6 @@ writeFileSync(outfile, `// @description Completes Discord Quests for you
 // @version ${version}
 // @author syntt_
 // @platform desktop
-// @permissions discord
+// @permissions discord messages
 ${bundle}`);
 console.log(`${outfile} v${version}, ${(bundle.length / 1024).toFixed(0)} KB`);

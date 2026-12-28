@@ -10,7 +10,7 @@
  */
 
 import plugin from "../index";
-import { FluxDispatcher, refreshQuests, replies } from "./host";
+import { FluxDispatcher, refreshQuests } from "./host";
 
 declare const phoenix: any;
 
@@ -23,12 +23,10 @@ phoenix.commands.register({
         name, description, type, required, ...(choices && { choices: choices.map(({ name, value }: any) => ({ name, value })) }),
     })),
     async execute(_text: string, ctx: any) {
-        const channel = { id: ctx.channelId ?? "" };
-        replies.set(channel.id, ctx.reply);
         const args = Object.entries(ctx.options ?? {}).map(([name, value]) => ({ name, value }));
         // Nothing here pushes new quests to the engine, so a start reads the list again.
         if (ctx.options?.action === "start") await refreshQuests().catch(e => phoenix.log.warn(`Could not read the quest list: ${e?.message}`));
-        await orion.execute(args, { channel });
+        await orion.execute(args, { channel: { id: ctx.channelId } });
     },
 });
 
