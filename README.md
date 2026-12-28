@@ -68,12 +68,12 @@ Restart Discord.
 ## Quick start, Phoenix
 
 1. Install [Sunbird](https://github.com/sunbird-tools/sunbird#install) and open Discord through the shortcut it adds. Sunbird follows specific Discord builds and tells you when yours is newer than the one it knows.
-2. In Discord, open Settings, Sunbird, Plugin Catalog. Press the plus button (Add Repository), type `nyxxbit/discord-quest-completer`, and install Orion Phoenix from the list. Updates show up in the same settings.
+2. In Discord, open Settings and pick Plugin Catalog under Sunbird Settings. Press the plus button (Add Repository) and type `nyxxbit/discord-quest-completer`. Sunbird warns that it does not review plugins from repositories: confirm, search for `orion-phoenix` and press Install. Updates show up on the same page.
 3. In any chat, run `/orion` with `start`. `status` lists what is running and `stop` ends it.
 
 Phoenix has no list of running games to put a fake one in, so there Orion sends the quest heartbeat itself, the same request Discord would send, once a minute. Game, video and activity quests run. Achievement quests are skipped, and hiding your activity, the completion sound and the play session tail have nothing to act on in that client.
 
-Installing a downloaded `orion-phoenix.js` with the + File button works too, without the updates. Keep the file name as it is: Sunbird names a plugin after its file, so `orion-phoenix (1).js` would run as a second Orion beside the first.
+Installing a downloaded `orion-phoenix.js` with Install from File, on the Plugins page, works too, without the updates. Keep the file name as it is: Sunbird names a plugin after its file, so `orion-phoenix (1).js` would run as a second Orion beside the first.
 
 ## What it does per quest type
 
