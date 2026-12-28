@@ -204,7 +204,7 @@ exit /b 0
 
 :detect_patched
 set "%~2=0"
-:: The launcher opens whatever this file names. Phoenix is Discord's native client: no mod loads
+:: The launcher opens whatever this file names. Phoenix is Discord's native client: no Vencord
 :: in it, but a patched app-* folder often still sits beside it to go back to.
 findstr /I /C:"phoenix" "%LOCALAPPDATA%\%~1\launcher_settings.toml" >nul 2>&1
 if not errorlevel 1 set "PHOENIX_%~1=1"
@@ -218,10 +218,10 @@ exit /b 0
 if not defined PHOENIX_%~1 exit /b 0
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0verify-vencord-target.ps1" -Action LeavePhoenix -DiscordRoot "%LOCALAPPDATA%\%~1" >nul 2>&1
 if errorlevel 1 (
-    echo        %~1 opens Phoenix, where no client mod loads. In Discord, open User Settings,
+    echo        %~1 opens Phoenix, where Vencord does not load. In Discord, open User Settings,
     echo        search for Phoenix and switch back.
 ) else (
-    echo        %~1 was set to open Phoenix, where no client mod loads. Switched it back to the classic app.
+    echo        %~1 was set to open Phoenix, where Vencord does not load. Switched it back to the classic app.
 )
 exit /b 0
 
@@ -325,8 +325,8 @@ echo  ERROR: Running/fallback Discord PTB is not a launchable client patched to 
 
 :phoenix_client
 color 0C
-echo  ERROR: Discord is set to open Phoenix, its new native client, and no client mod
-echo  loads there, Vencord and Orion included.
+echo  ERROR: Discord is set to open Phoenix, its new native client, and Vencord does not
+echo  load there. Orion has its own build for it, described in our README.
 echo.
 echo  1. Run the official Vencord installer. It patches the classic Discord app and
 echo     switches Discord back to it.

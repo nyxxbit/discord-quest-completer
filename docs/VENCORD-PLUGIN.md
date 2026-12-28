@@ -4,7 +4,7 @@ A [Vencord](https://vencord.dev) userplugin port of [Orion](../README.md), the a
 
 > **Userplugin only.** Will not be accepted upstream into Vencord, which does not accept plugins that automate Discord features. Install manually as a third-party userplugin.
 
-> **Desktop client only, and not Phoenix.** Same hard limit as the userscript: Discord's internal Flux stores only exist in the Electron desktop client (Stable, PTB, Canary). Vencord on web/mobile won't work for this plugin, and Vencord does not load in Phoenix, the native client Discord started rolling out in December 2026. Switch back under User Settings, search for Phoenix.
+> **Desktop client only, and not Phoenix.** Same hard limit as the userscript: Discord's internal Flux stores only exist in the Electron desktop client (Stable, PTB, Canary). Vencord on web/mobile won't work for this plugin, and Vencord does not load in Phoenix, the native client Discord started rolling out in December 2026. Switch back under User Settings, search for Phoenix, or use the [Phoenix build](../README.md#quick-start-phoenix).
 
 ---
 

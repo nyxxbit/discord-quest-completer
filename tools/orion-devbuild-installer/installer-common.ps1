@@ -27,7 +27,7 @@ function Get-DiscordRoot {
     return Join-Path $LocalAppData $info.Directory
 }
 
-$script:DiscordPhoenixMessage = 'Discord is set to open Phoenix, its new native client, and no client mod loads there, Vencord and Orion included. In Discord, open User Settings, search for Phoenix, switch back to the previous client, then run this again.'
+$script:DiscordPhoenixMessage = 'Discord is set to open Phoenix, its new native client, and Vencord does not load there. In Discord, open User Settings, search for Phoenix, switch back to the previous client, then run this again. Orion has its own build for Phoenix, described in our README.'
 
 function Test-DiscordOnPhoenix {
     param(
