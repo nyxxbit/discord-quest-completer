@@ -1,7 +1,8 @@
 param(
-    [ValidateSet('VerifyTarget', 'IsOrionDist', 'StopDiscordUpdaters')][string]$Action = 'VerifyTarget',
+    [ValidateSet('VerifyTarget', 'IsOrionDist', 'StopDiscordUpdaters', 'LeavePhoenix')][string]$Action = 'VerifyTarget',
     [string]$AppAsar,
-    [string]$VencordRoot
+    [string]$VencordRoot,
+    [string]$DiscordRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +49,14 @@ try {
         })
         if ($remaining.Count -eq 0) { exit 0 }
         exit 1
+    }
+
+    # The same edit the official Vencord installer makes: only which client the launcher opens.
+    if ($Action -eq 'LeavePhoenix') {
+        $settings = Join-Path $DiscordRoot 'launcher_settings.toml'
+        $text = [IO.File]::ReadAllText($settings) -replace '(?m)^(\s*distribution\s*=\s*)["'']phoenix["'']', '$1"app"'
+        [IO.File]::WriteAllText($settings, $text)
+        exit 0
     }
 
     if ($Action -eq 'IsOrionDist') {

@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * Plugin settings, exposed in Vencord's plugin settings UI.
  * Persisted via Vencord's DataStore.
  */
@@ -77,7 +79,7 @@ export const settings = definePluginSettings({
     gameConcurrency: {
         type: OptionType.SLIDER,
         description:
-            "Parallel game quests. Values above 1 risk detection, so keep it at 1 unless you know what you're doing. Read when a cycle starts, so a change applies to the next batch rather than to tasks already in flight.",
+            "Parallel game quests. Values above 1 risk detection, so keep it at 1 unless you know what you're doing. Read when a lane becomes active, so a change applies after that lane drains rather than to tasks already in flight.",
         markers: [1, 2, 3],
         stickToMarkers: true,
         default: 1,
@@ -86,7 +88,7 @@ export const settings = definePluginSettings({
     videoConcurrency: {
         type: OptionType.SLIDER,
         description:
-            "Parallel video quests. Higher values finish faster but make more API calls. Read when a cycle starts, so a change applies to the next batch rather than to tasks already in flight.",
+            "Parallel video quests. Higher values finish faster but make more API calls. Read when a lane becomes active, so a change applies after that lane drains rather than to tasks already in flight.",
         markers: [1, 2, 3, 4],
         stickToMarkers: true,
         default: 2,

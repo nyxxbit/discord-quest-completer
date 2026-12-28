@@ -1,4 +1,10 @@
 /*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
+/*
  * OrionQuests task-config compatibility regression tests.
  * Run from a Vencord checkout:
  * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/questConfig.test.ts
@@ -73,8 +79,8 @@ test("a quest with no tasks at all is blocked", () => {
 });
 
 test("the web client is blocked from game and stream quests, but not from video ones", () => {
-    assert.match(String(blocker({ isDesktop: false })), /needs the desktop app/);
-    assert.match(String(blocker({ isDesktop: false, detected: { ...RUNNABLE, type: "STREAM" } })), /needs the desktop app/);
+    assert.match(String(blocker({ isDesktop: false })), /needs the official Discord desktop app/);
+    assert.match(String(blocker({ isDesktop: false, detected: { ...RUNNABLE, type: "STREAM" } })), /needs the official Discord desktop app/);
     assert.equal(blocker({ isDesktop: false, detected: { ...RUNNABLE, type: "WATCH_VIDEO" } }), null);
 });
 
@@ -155,6 +161,13 @@ test("a run that farmed one quest and skipped another reports both and keeps the
     assert.match(summary.line, /1 skipped because this client cannot drive them/);
 });
 
+test("quests waiting out an enrollment block keep the run off the all-completed line", () => {
+    const summary = summarizeRun(outcomesOf(), 2);
+
+    assert.equal(summary.playDone, false);
+    assert.equal(summary.line, "Nothing left to run. 2 waiting for Discord to accept new quests again.");
+});
+
 test("a run with nothing to report keeps the original completion line", () => {
     const summary = summarizeRun(outcomesOf());
 
@@ -205,8 +218,8 @@ test("a filter recorded after a completion never overwrites it", () => {
     assert.equal(summarizeRun(outcomesOf(["q1", "completed"], ["q1", "filtered"])).finished, 1);
 });
 
-// Issue #95: several quests that are the same game progress together because Discord credits
-// every enrolled quest of a game while it runs once. The run announces that so it does not read
+// Issue #95: several quests that are the same game can progress together because Discord credits
+// the enrolled quests of a game while it runs. The run announces that so it does not read
 // as the concurrency limit being bypassed.
 const game = (appId: string | number, name: string) => ({ appId, name, type: "GAME" });
 

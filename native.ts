@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * Native (main-process) IPC handlers. Discord's renderer CSP blocks
  * connect-src to *.discordsays.com, so the ACHIEVEMENT bypass has to
  * round-trip those POSTs through the main process where Node fetch
@@ -10,6 +12,8 @@
  */
 
 import { IpcMainInvokeEvent } from "electron";
+
+import { discordSaysProgressBody, type DiscordSaysResponse } from "./discordSays";
 
 // This is the real trust boundary: the renderer could be compromised and these handlers run
 // in the privileged, CSP-free main process. Validate every renderer-supplied value that shapes
@@ -28,12 +32,6 @@ function validParams(appId: string, questId: string, referrer: string): boolean 
 }
 
 const rejected = (): DiscordSaysResponse => ({ ok: false, status: 0, body: JSON.stringify({ error: "invalid request params" }) });
-
-export interface DiscordSaysResponse {
-    ok: boolean;
-    status: number;
-    body: string;
-}
 
 async function discordsaysFetch(url: string, headers: Record<string, string>, body: string): Promise<DiscordSaysResponse> {
     try {
@@ -60,6 +58,6 @@ export async function discordsaysProgress(_: IpcMainInvokeEvent, opts: { appId: 
     return discordsaysFetch(
         `https://${opts.appId}.discordsays.com/.proxy/acf/quest/progress`,
         { "Content-Type": "application/json", "X-Auth-Token": opts.token, "X-Discord-Quest-ID": opts.questId, Referer: opts.referrer },
-        JSON.stringify({ progress: opts.target })
+        discordSaysProgressBody(opts.target, opts.questId)
     );
 }

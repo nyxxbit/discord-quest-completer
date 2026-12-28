@@ -1,0 +1,2 @@
+# cmd.exe can lose a label in a batch file with LF endings, so these ship with CRLF.
+*.cmd text eol=crlf

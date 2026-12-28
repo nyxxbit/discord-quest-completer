@@ -146,6 +146,12 @@ if errorlevel 1 goto :copy_failed
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0verify-vencord-target.ps1" -Action IsOrionDist -VencordRoot "%APPDATA%\Vencord" >nul 2>&1
 if errorlevel 1 goto :copy_failed
 
+:: The Vencord in this bundle keeps Discord off Phoenix, but only from inside the classic app, so
+:: a Discord opened by hand after this would still land on Phoenix without this switch.
+if "%PATCHED_STABLE%"=="1" call :leave_phoenix Discord
+if "%PATCHED_CANARY%"=="1" call :leave_phoenix DiscordCanary
+if "%PATCHED_PTB%"=="1" call :leave_phoenix DiscordPTB
+
 :: 4) Reopen whatever the flavor helpers recorded, or their single-install fallback.
 echo  [3/4] Reopening Discord...
 call :startFlavor Discord
@@ -198,10 +204,25 @@ exit /b 0
 
 :detect_patched
 set "%~2=0"
+:: The launcher opens whatever this file names. Phoenix is Discord's native client: no mod loads
+:: in it, but a patched app-* folder often still sits beside it to go back to.
+findstr /I /C:"phoenix" "%LOCALAPPDATA%\%~1\launcher_settings.toml" >nul 2>&1
+if not errorlevel 1 set "PHOENIX_%~1=1"
 set "ORION_ACTIVE_APP="
 for /f "delims=" %%D in ('dir /b /ad /o:n "%LOCALAPPDATA%\%~1\app-*" 2^>nul') do if exist "%LOCALAPPDATA%\%~1\%%D\resources\" set "ORION_ACTIVE_APP=%%D"
 if not defined ORION_ACTIVE_APP exit /b 0
 call :check_vencord_target "%LOCALAPPDATA%\%~1\%ORION_ACTIVE_APP%\resources\app.asar" %~2
+exit /b 0
+
+:leave_phoenix
+if not defined PHOENIX_%~1 exit /b 0
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0verify-vencord-target.ps1" -Action LeavePhoenix -DiscordRoot "%LOCALAPPDATA%\%~1" >nul 2>&1
+if errorlevel 1 (
+    echo        %~1 opens Phoenix, where no client mod loads. In Discord, open User Settings,
+    echo        search for Phoenix and switch back.
+) else (
+    echo        %~1 was set to open Phoenix, where no client mod loads. Switched it back to the classic app.
+)
 exit /b 0
 
 :: ── flavor helpers ──────────────────────────────────────────────
@@ -275,6 +296,9 @@ pause
 exit /b 1
 
 :no_patched_client
+if defined PHOENIX_Discord goto :phoenix_client
+if defined PHOENIX_DiscordCanary goto :phoenix_client
+if defined PHOENIX_DiscordPTB goto :phoenix_client
 color 0C
 echo  ERROR: No installed Discord client points at %%APPDATA%%\Vencord.
 echo  Install/Repair Vencord for the Discord client you use, then retry.
@@ -283,18 +307,35 @@ pause
 exit /b 1
 
 :stable_not_patched
+if defined PHOENIX_Discord goto :phoenix_client
 color 0C
 echo  ERROR: Running/fallback Discord Stable is not a launchable client patched to %%APPDATA%%\Vencord.
 goto :patch_help
 
 :canary_not_patched
+if defined PHOENIX_DiscordCanary goto :phoenix_client
 color 0C
 echo  ERROR: Running/fallback Discord Canary is not a launchable client patched to %%APPDATA%%\Vencord.
 goto :patch_help
 
 :ptb_not_patched
+if defined PHOENIX_DiscordPTB goto :phoenix_client
 color 0C
 echo  ERROR: Running/fallback Discord PTB is not a launchable client patched to %%APPDATA%%\Vencord.
+
+:phoenix_client
+color 0C
+echo  ERROR: Discord is set to open Phoenix, its new native client, and no client mod
+echo  loads there, Vencord and Orion included.
+echo.
+echo  1. Run the official Vencord installer. It patches the classic Discord app and
+echo     switches Discord back to it.
+echo  2. If it finds no Discord to patch, the classic app is gone. In Discord, open
+echo     User Settings, search for Phoenix, switch back, then run it again.
+echo  3. Run this installer again.
+echo.
+pause
+exit /b 1
 
 :patch_help
 echo  Make sure that Discord build still has Update.exe and is patched to %%APPDATA%%\Vencord, then retry.

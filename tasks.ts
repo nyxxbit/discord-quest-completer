@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * Per-task-type handlers. Mirrors the Tasks module in ./index.js,
  * minus the DOM render/dashboard concerns. Phases 3-4 ported here.
  */
@@ -11,11 +13,12 @@ import { Logger } from "@utils/Logger";
 import type { PluginNative } from "@utils/types";
 
 import {
-    companionFailure,
     COMPANION_EVENT_CODES,
-    emitCompanionEvent,
     type CompanionEventFailure,
+    companionFailure,
+    emitCompanionEvent,
 } from "./companionEvents";
+import { discordSaysResponseError } from "./discordSays";
 import { HeartbeatWatchdog } from "./heartbeatWatchdog";
 import { cleanupCreatedOAuthGrants } from "./oauthLifecycle";
 import type { Patcher } from "./patcher";
@@ -131,8 +134,6 @@ export class TaskRunner {
     private lifecycle?: TaskLifecycle;
     private streamReal: any;
     private streamSpoofs = new Map<string, { id: string | number; pid: number; sourceName: string; }>();
-    /** Application id -> the one shared session its accepted quests run off (issue #96). */
-    private gameSessions = new Map<string, { data: any; game: FakeGame; }>();
 
     constructor(
         stores: Stores,
@@ -311,53 +312,6 @@ export class TaskRunner {
         }
     }
 
-    private makeFakeGame(data: any): FakeGame {
-        const pid = rnd(2500, 12500) * 4;
-        return {
-            id: data.id,
-            name: data.name,
-            icon: data.icon,
-            pid,
-            pidPath: [pid],
-            processName: data.name,
-            start: Date.now(),
-            exeName: data.exeName,
-            exePath: data.exePath,
-            cmdLine: data.cmdLine,
-            executables: [{ os: "win32", name: data.exeName, is_launcher: false }],
-            windowHandle: 0,
-            fullscreenType: 0,
-            overlay: true,
-            sandboxed: false,
-            hidden: false,
-            isLauncher: false,
-        };
-    }
-
-    /**
-     * Open the one shared process an application's accepted quests run off (issue #96). The
-     * metadata is fetched and the process materialised once here, so the group's members neither
-     * re-request it nor spawn a process each. The group closes it once every member has settled.
-     */
-    async openGameSession(appId: string, appName: string): Promise<void> {
-        const data = await this.fetchGameData(appId, appName);
-        // A STOP while the fetch was in flight has already flushed the patcher, so a resolved
-        // continuation would reinstall a process after teardown. generic() makes the same
-        // post-await liveness check for the per-quest path; the shared session needs it too.
-        if (!this.runtime.running) return;
-        const game = this.makeFakeGame(data);
-        this.gameSessions.set(String(appId), { data, game });
-        this.patcher.add(game);
-    }
-
-    /** Drop the application's shared process once its group has fully settled. */
-    closeGameSession(appId: string): void {
-        const session = this.gameSessions.get(String(appId));
-        if (!session) return;
-        this.gameSessions.delete(String(appId));
-        this.patcher.remove(session.game);
-    }
-
     async claimReward(questId: string): Promise<any> {
         return this.stores.API.post({
             url: `/quests/${questId}/claim-reward`,
@@ -451,23 +405,43 @@ export class TaskRunner {
     async generic(q: Quest, t: TaskInfo, type: TaskType, fallbackKey: string): Promise<void> {
         if (!this.isTaskActive(t)) return;
         const key = t.keyName || fallbackKey;
-        // A GAME quest whose app has an open shared session is a group member (issue #96): it
-        // reads the group's game data instead of fetching its own and leaves the one process to
-        // the group. A lone quest and every stream still fetch and spoof for themselves.
-        const session = type === "GAME" ? this.gameSessions.get(String(t.appId)) : undefined;
-        const gameData = session?.data ?? await this.fetchGameData(t.appId, t.name);
+        const gameData = await this.fetchGameData(t.appId, t.name);
         if (!this.isTaskActive(t)) return;
 
-        return new Promise<void>(resolve => {
+        return new Promise<void>((resolve, reject) => {
             if (!this.isTaskActive(t)) { resolve(); return; }
 
-            const game = this.makeFakeGame(gameData);
+            const pid = rnd(2500, 12500) * 4;
+            const game: FakeGame = {
+                id: gameData.id,
+                name: gameData.name,
+                icon: gameData.icon,
+                pid,
+                pidPath: [pid],
+                processName: gameData.name,
+                start: Date.now(),
+                exeName: gameData.exeName,
+                exePath: gameData.exePath,
+                cmdLine: gameData.cmdLine,
+                executables: [{ os: "win32", name: gameData.exeName, is_launcher: false }],
+                windowHandle: 0,
+                fullscreenType: 0,
+                overlay: true,
+                sandboxed: false,
+                hidden: false,
+                isLauncher: false,
+            };
 
             let cleanupHook: () => void = () => { };
             let cleaned = false;
             let spoofReleased = false;
             let safetyTimer: number | undefined;
-            let subscribed = false;
+            let completionPending = false;
+            const subscriptions = new Map<string, (event: any) => void>();
+            const unsubscribe = (event: string, handler: (event: any) => void) => {
+                try { this.stores.Dispatcher?.unsubscribe(event, handler); }
+                catch (e: any) { debug(logger, `[System] Dispatcher unsubscribe failed: ${e?.message}`); }
+            };
             // Created below, after the spoof is installed, but cleanup can run before that.
             let watchdog: HeartbeatWatchdog | null = null;
             let heartbeatConsecutiveFailures = 0;
@@ -482,13 +456,11 @@ export class TaskRunner {
                 if (cleaned) return;
                 cleaned = true;
                 clearTimeout(safetyTimer);
+                safetyTimer = undefined;
                 watchdog?.stop();
-                if (subscribed) {
-                    try { this.stores.Dispatcher?.unsubscribe(HEARTBEAT_EVT, check); }
-                    catch (e: any) { debug(logger, `[System] Dispatcher unsubscribe failed: ${e?.message}`); }
-                    try { this.stores.Dispatcher?.unsubscribe(HEARTBEAT_FAIL_EVT, onFail); }
-                    catch (e: any) { debug(logger, `[System] Dispatcher unsubscribe failed: ${e?.message}`); }
-                }
+                const acquired = [...subscriptions];
+                subscriptions.clear();
+                for (const [event, handler] of acquired) unsubscribe(event, handler);
             };
 
             const releaseSpoof = () => {
@@ -500,14 +472,19 @@ export class TaskRunner {
 
             const finish = () => { stopWatching(); releaseSpoof(); };
 
-            const abort = () => { finish(); resolve(); };
+            const abort = () => {
+                finish();
+                // Cleanup can be immediate, but the generation still owns completion/claim
+                // work until the callback settles. Do not release it via an early resolve.
+                if (!completionPending) resolve();
+            };
 
             // Install the task-owned cleanup immediately after the resource appears. If Pause
             // lands in this narrow setup window, addCleanup fails and we roll the resource back
             // ourselves instead of leaving a fake process/stream behind with no owner.
             if (type === "STREAM") {
                 if (this.stores.StreamStore) {
-                    this.streamSpoofs.set(q.id, { id: gameData.id, pid: game.pid, sourceName: gameData.name });
+                    this.streamSpoofs.set(q.id, { id: gameData.id, pid, sourceName: gameData.name });
                     this.syncStreamSpoof();
                 }
                 cleanupHook = () => {
@@ -515,12 +492,10 @@ export class TaskRunner {
                     this.streamSpoofs.delete(q.id);
                     this.syncStreamSpoof();
                 };
-            } else if (!session) {
+            } else {
                 this.patcher.add(game);
                 cleanupHook = () => this.patcher.remove(game);
             }
-            // else: a group member, whose shared session owns the one process; cleanupHook stays
-            // a no-op and the member only watches its own heartbeat below.
 
             if (!this.addCleanup(t, abort)) {
                 abort();
@@ -585,19 +560,33 @@ export class TaskRunner {
             watchdog.start();
 
             const check = (d: any) => {
-                if (!this.isTaskActive(t)) { finish(); resolve(); return; }
+                if (cleaned) return;
+                if (!this.isTaskActive(t)) { abort(); return; }
                 if (d?.questId !== q.id) return;
                 heartbeatConsecutiveFailures = 0;
                 lastHeartbeatFailure = null;
                 watchdog?.beat();
                 const prog = this.readProgress(d.userStatus, key);
                 this.cb.onProgress(q.id, { name: t.name, type, cur: prog, max: t.target, status: "RUNNING" });
+                if (cleaned) return;
                 if (prog >= t.target) {
                     stopWatching();
-                    if (!this.isTaskActive(t)) { releaseSpoof(); resolve(); return; }
-                    this.cb.onComplete(q, t)
-                        .then(() => this.linger(t, type, gameData.name))
-                        .finally(() => { releaseSpoof(); resolve(); });
+                    if (!this.isTaskActive(t)) { abort(); return; }
+                    completionPending = true;
+                    // Keep both fulfillment and rejection owned by the worker promise.
+                    // A cancellation during onComplete must not release its reservation early.
+                    void (async () => {
+                        try {
+                            await this.cb.onComplete(q, t);
+                            if (this.isTaskActive(t)) await this.linger(t, type, gameData.name);
+                            resolve();
+                        } catch (error) {
+                            reject(error);
+                        } finally {
+                            completionPending = false;
+                            releaseSpoof();
+                        }
+                    })();
                 }
             };
 
@@ -605,7 +594,8 @@ export class TaskRunner {
             // 60s tick, so one failure is not a verdict and must not be treated as silence.
             // The watchdog decides what to do with it; consecutive failures are what give up.
             const onFail = (d: any) => {
-                if (!this.isTaskActive(t)) { finish(); resolve(); return; }
+                if (cleaned) return;
+                if (!this.isTaskActive(t)) { abort(); return; }
                 if (d?.questId !== q.id) return;
                 const details = heartbeatErrorDetails(d);
                 heartbeatConsecutiveFailures++;
@@ -632,10 +622,20 @@ export class TaskRunner {
                 });
             };
 
+            const subscribe = (event: string, handler: (event: any) => void) => {
+                if (cleaned || !this.isTaskActive(t)) return;
+                // Record even an attempted acquisition: subscribe() may register then throw,
+                // or synchronously reenter cancellation before it returns.
+                subscriptions.set(event, handler);
+                try { this.stores.Dispatcher?.subscribe(event, handler); }
+                finally {
+                    if (cleaned) unsubscribe(event, handler);
+                }
+            };
             try {
-                this.stores.Dispatcher?.subscribe(HEARTBEAT_EVT, check);
-                this.stores.Dispatcher?.subscribe(HEARTBEAT_FAIL_EVT, onFail);
-                subscribed = true;
+                subscribe(HEARTBEAT_EVT, check);
+                subscribe(HEARTBEAT_FAIL_EVT, onFail);
+                if (!this.isTaskActive(t)) abort();
             } catch (e: any) {
                 if (this.isTaskActive(t)) this.failTask(q, t, `Heartbeat subscription failed: ${e?.message ?? e}`);
                 abort();
@@ -877,9 +877,7 @@ export class TaskRunner {
             const dsAuthRes = await Native.discordsaysAuthorize({ appId, questId: q.id, authCode, referrer });
             if (!this.isTaskActive(t)) return { ok: false, reason };
             if (!dsAuthRes.ok) {
-                const error: any = new Error(`discordsays authorize ${dsAuthRes.status}`);
-                error.status = dsAuthRes.status;
-                throw error;
+                throw discordSaysResponseError("discordsays authorize", dsAuthRes);
             }
             let dsToken: string | undefined;
             try { dsToken = (JSON.parse(dsAuthRes.body) as { token?: string }).token; }
@@ -890,9 +888,7 @@ export class TaskRunner {
             const progRes = await Native.discordsaysProgress({ appId, questId: q.id, token: dsToken, target: t.target, referrer });
             if (!this.isTaskActive(t)) return { ok: false, reason };
             if (!progRes.ok) {
-                const error: any = new Error(`discordsays progress ${progRes.status}`);
-                error.status = progRes.status;
-                throw error;
+                throw discordSaysResponseError("discordsays progress", progRes);
             }
 
             logger.info(`[Bypass] Success. "${t.name}" completed via Discord Says.`);

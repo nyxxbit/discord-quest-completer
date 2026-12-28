@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how Orion is structured internally. It is intended for contributors and the curious, not as a user guide. Last reviewed against `index.js` **v4.11.5**.
+This document describes how Orion is structured internally. It is intended for contributors and the curious, not as a user guide. Last reviewed against `index.js` **v4.11.8**.
 
 ## High-level overview
 
@@ -154,7 +154,7 @@ The log line carries the task keys the quest offered, because "Unknown task type
 
 The plugin's Orb-only setting (`orbQuestsOnly`, [#93](https://github.com/nyxxbit/discord-quest-completer/issues/93)) skips too, but deliberately not through `questBlocker`. Every `questBlocker` reason is fixed for the life of a run, which is what makes skipping safe; Orb-only is a preference the user can turn off mid-run, so treating it as permanent would strand quests the user just asked for. It is checked in the cycle right after the guards that skip a quest holding a live control, so turning it on never touches a quest already running, and a quest counts as paying Orbs when any reward entry carries them, through the same `questOrbReward` the payout line uses, since a quest can list an in-game item ahead of its Orbs. A left-out quest gets its own `filtered` outcome rather than `blocked`: `blocked` prints "cannot drive them", which is false here, and recording nothing would let a run whose every quest paid no Orbs end on the completion line with the done sound. Turning the setting off calls `retryOrbFilterSkipped`, the counterpart of the achievement bypass's `retryConsentSkipped`, which drops those quests from the skip set and their outcomes so the next cycle picks them up. The console line ends in "Skipping it for the rest of this run." because that is what QuestUI's parser matches to file a `[Quest]` line as a blocked quest and pair it with the structured `quest.blocked` event instead of logging it twice.
 
-The userscript carries the same helper, and there it is mostly insurance. Its quest picker drops a quest with no task config, no detectable type, or a desktop-only type before the list is ever shown ([`index.js`](../index.js), the `quests.forEach` that builds `items`), and the run loop only looks at quests the picker returned. So on that side only the target and application-id reasons can reach the log today. The plugin has no picker, which is why #78 was a plugin report.
+The userscript carries the same helper. The quest picker still excludes quests with no task config, no detectable type, or a desktop-only type before selection, but logs the reasons and shows an expandable list for unsupported quests alongside the existing desktop-only notice. When every quest is excluded, the explanation remains visible until the picker is closed. The run loop still only sees the selected quests, so the scheduler and supported task types are unchanged. The plugin has no picker and continues to log blockers in its run loop.
 
 ### What the 90 second watchdog is counting
 
@@ -174,9 +174,9 @@ Runs only after the heartbeat path is rejected, and only with the user's consent
 2. `POST /applications/{appId}/proxy-tickets` → a proxy ticket.
 3. Build the `{appId}.discordsays.com` referrer carrying that ticket.
 4. `POST {appId}.discordsays.com/.proxy/acf/authorize {code}` → a Discord Says token.
-5. `POST {appId}.discordsays.com/.proxy/acf/quest/progress {progress: target}`.
+5. `POST {appId}.discordsays.com/.proxy/acf/quest/progress {progress: target, quest_id: questId}`.
 
-Trust model: Discord delegates progress validation to the activity backend, so a forged progress POST from an authorized session is accepted. Steps 4-5 are the ones blocked by the renderer CSP and routed through a transport (below).
+Trust model: Discord delegates progress validation to the activity backend, so a forged progress POST from an authorized session is accepted. Steps 4-5 are the ones blocked by the renderer CSP and routed through a transport (below). The progress endpoint currently requires the quest id both in `X-Discord-Quest-ID` and as `quest_id` in the JSON body; #98 caught the backend rejecting the older body-only-progress shape with HTTP 400. Non-2xx Discord Says response bodies are parsed before Orion formats the failure so backend contract errors remain visible in status and companion diagnostics.
 
 **Grant lifecycle.** Before step 1, Orion snapshots the app's existing OAuth grants (`GET /oauth2/tokens`). The snapshot is a **precondition**: if it fails, the bypass aborts before authorizing, so it never creates a grant it can't later identify. A `finally` block revokes only grants for that app that were absent from the snapshot, whether the flow succeeded or threw, so a failed bypass never leaves the app authorized and an authorization that existed before the run is never touched (a manual authorization made in parallel *during* the run is the one edge it can't distinguish).
 
@@ -186,7 +186,7 @@ Trust model: Discord delegates progress validation to the activity backend, so a
 
 Steps 4-5 hit `*.discordsays.com`, which the renderer CSP forbids. `Tasks._bypassPost` tries transports in priority order, first hit wins:
 
-1. **Localhost relay** on `127.0.0.1:43210` (CSP allows `connect-src http://127.0.0.1:*`). No client mod.
+1. **Localhost relay** on `127.0.0.1:43210` (CSP allows `connect-src http://127.0.0.1:*`). No client mod. It falls back to `23210` when Windows refuses `43210` (WSL 2 mirrored networking reserves a 4096-port block below 49152 whose position varies by machine, #112), and the userscript probes both in that order, accepting only a `/health` that names `orion-relay`.
 2. **Vencord native module** via `VencordNative.pluginHelpers.OrionQuests` (main-process fetch).
 3. **DiscordNative HTTP probes.** Best-effort, in case a future build exposes a generic HTTP method.
 4. **Direct fetch.** Works on web Discord (no CSP), blocked on Desktop.
@@ -225,6 +225,7 @@ Every long-running subscription (Dispatcher events, safety timers, patched store
 All already in code, not proposals:
 
 - **JIT enrollment** (v4.4): quests enrolled one at a time right before execution. Both engines can turn it off (`autoEnroll`), which leaves quests you have not accepted untouched and pending until you accept them in Discord yourself.
+- **Enrollment block**: when Discord stops accepting new quests on an account, the quest list carries `quest_enrollment_blocked_until`. It covers accepting and nothing else, accepted quests keep earning credit through it, so both engines read it on every scan, keep running what is accepted, leave the rest alone and report the date.
 - **Randomized intervals**: every polling/heartbeat loop uses `rnd(min,max)` ranges.
 - **Realistic PIDs** for injected games (multiples of 4).
 - **Natural video timestamps**: 6-decimal float seconds, cadence `rnd(7000,9500)`ms, which is Discord's own player loop rather than a faster one.
@@ -242,8 +243,10 @@ All already in code, not proposals:
 
 ## Compatibility
 
-- **Discord Desktop** (Stable, PTB, Canary). Stable needs Vencord for store discovery (issue #20).
+- **Discord Desktop** (Stable, PTB, Canary), on the Electron client. Stable needs Vencord for store discovery (issue #20).
+- **Phoenix**: not supported. Discord's native Rust client has no `app.asar` for Vencord to patch and no JavaScript to hook. The launcher picks the client from `distribution` in `%LOCALAPPDATA%\Discord*\launcher_settings.toml`, and a patched `app-*` folder can still sit beside Phoenix, so an install only counts once that key is back on `app`. Vencord's installer does that for the devbuild, `INSTALL.cmd` does it for the bundle, and Vencord's `BlockPhoenix` plugin keeps it there.
 - **Browsers / script-injection mobile browsers**: web-compatible quests only; `GAME`/`STREAM` are filtered out via `SYS.IS_DESKTOP`.
+- **Vesktop / Equibop**: treated like a browser for `GAME`/`STREAM`. The plugin gates on `IS_DISCORD_DESKTOP` alone, because Discord answers a Vesktop session's `PLAY_ON_DESKTOP` heartbeat with 401, code 40001 (#103), even though the running-game spoof installs fine there.
 - **ACHIEVEMENT bypass on Desktop**: needs the relay or the Vencord plugin (CSP can't be escaped from the renderer alone). On web Discord the direct fetch works.
 
 ## Vencord plugin (repo root: `index.tsx` + siblings)
@@ -294,3 +297,22 @@ lifecycle messages that exist before the `Logger` does, and no companion should 
 ## Contributing
 
 See `CONTRIBUTING.md` in the repo root.
+
+### Run-owned scheduler lanes
+
+The plugin scans QuestStore independently of worker settlement. Each lane owns its queue, live worker slots and startup stagger across scans; enrollment while another quest is active can enter an available slot on the next scan without restarting the engine. Queued tasks re-read their current store entry, task identity and account restrictions at launch, so work that completed, expired, became ineligible or changed during the wait is not dispatched from a stale snapshot. A suspension or enrollment block that appears between scans prevents another queued worker from starting; the next scan performs the normal engine stop. Lane membership checks generation ownership only; the dispatch gate checks account identity and releases ineligible reservations. This distinction prevents a temporary account mismatch observed by a lane (before the next scan or UserStore notification) from stranding a QUEUE row with an unstarted generation. Existing task generations remain the authority for deduplication and cancellation, and a lane's limit is captured when it becomes active until it drains. Stop closes both pools, and stale lane metadata tokens cannot clear a replacement run. Completion waits for live lanes to settle before summarizing. The userscript mirrors the lane mechanism with a run-local reservation set and retains its explicit opt-in inter-batch delay semantics. No request cadence or concurrency defaults change.
+
+Idle scans are debug-only. Normal cycle start, processing and completion events describe scans submitting new work; empty scans do not emit those companion events. Errors, restriction warnings, run summaries and the userscript's configured delay notices remain visible.
+### Optional companion quest exclusions (Vencord plugin)
+
+`setExcludedQuests(accountId: string, questIds: readonly string[]): boolean` synchronously replaces the complete in-memory exclusion policy for the currently confirmed account. An empty array clears it; malformed input, a different/unknown account, or a reentrant replacement is rejected. The policy is independent of manual pause intent, applies before selection and resume, and cancels queued/active generations using the existing cleanup and settlement rules. A started generation retains ownership until its work settles. Cancellation prevents subsequent task-owned work but cannot recall a request Discord already received. The account is checked again immediately before applying the validated replacement and before acknowledging it. Removing an exclusion restores eligibility only: it does not start a stopped engine or clear a manual pause. Engine Stop/Start preserves the policy; account change and plugin disable clear it. Duplicate account notifications are idempotent once the new identity is reconciled. Cancellation and release hold the generation reservation across synchronous abort/cleanup callbacks, and a callback cannot retire or drain the same generation recursively. A companion that withdraws its policy while Orion stays enabled must explicitly send an empty replacement. No userscript or companion dependency is introduced.
+
+### Run lifecycle ownership
+
+Deferred Stop callbacks are scoped to the requesting run. Synchronous Start/Stop reentry during destructive teardown cannot publish or tear down another run, while observers may still start a new run after ordinary teardown has finished. A settling worker retires an orphaned RUNNING row only when it still owns that exact row and the active run; paused, terminal and replacement rows remain untouched.
+
+Pause publishes its row only if the original account and current pause intent still own the mutation after synchronous cancellation. A newer Resume may publish QUEUE before the old generation settles, but it cannot revive that generation. Duplicate confirmed account notifications do not reset an already reconciled session.
+
+GAME/STREAM handlers track attempted dispatcher listener acquisitions individually and roll back a partial subscription, including synchronous cancellation during setup. Completion callbacks remain owned by the handler promise until they settle, even after task cancellation removes the process/stream and listener resources; rejection propagates to the worker's existing recovery path.
+
+The standalone userscript also rolls back partial resource acquisition and listener registration on Stop or setup failure, disregards duplicate terminal callbacks, and binds asynchronous completion settlement to its worker promise. No changes to the existing request or progress mechanism are made.

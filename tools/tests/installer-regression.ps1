@@ -60,6 +60,15 @@ try {
     (Get-Item (Split-Path $oldResources -Parent)).LastWriteTime = (Get-Date).AddMinutes(10)
     (Get-Item (Split-Path $newResources -Parent)).LastWriteTime = (Get-Date).AddMinutes(-10)
     Assert-Equal (Select-VencordDiscordResourcesPath -DiscordRoot $discordRoot) $newResources 'Verification must select the same app-* target rule as Vencord Installer.'
+
+    # A patched app-* folder can outlive the switch to Phoenix, so only the launcher's own
+    # settings file answers which client actually opens.
+    $launcherSettings = Join-Path $discordRoot 'launcher_settings.toml'
+    Assert-False (Test-DiscordOnPhoenix -Branch 'canary' -LocalAppData $temp) 'A Discord without launcher settings must not be reported as Phoenix.'
+    Set-Content -LiteralPath $launcherSettings -Value 'distribution = "app"' -Encoding ASCII
+    Assert-False (Test-DiscordOnPhoenix -Branch 'canary' -LocalAppData $temp) 'An Electron distribution must not be reported as Phoenix.'
+    Set-Content -LiteralPath $launcherSettings -Value 'distribution = "phoenix"' -Encoding ASCII
+    Assert-True (Test-DiscordOnPhoenix -Branch 'canary' -LocalAppData $temp) 'A Phoenix distribution must be detected even while a patched app-* folder is still there.'
 } finally { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) ("orion-health-stamp-test-" + [guid]::NewGuid().ToString('N'))
@@ -234,6 +243,7 @@ try {
     # developer machine. Rewrite process/launch calls only in this temporary copy.
     $bundleScriptPath = Join-Path $bundleCopy 'INSTALL.cmd'
     $bundleScript = Get-Content -LiteralPath $bundleScriptPath -Raw
+    Assert-False ($bundleScript -match '(?<!\r)\n') 'INSTALL.cmd must have CRLF endings. cmd.exe can lose a label in an LF file.'
     $bundleScript = $bundleScript.Replace("`r`n", "`n")
     $bundleScript = [regex]::Replace($bundleScript, '(?m)^tasklist /FI "IMAGENAME eq ([^"]+)"[^\r\n]*$', 'call :orion_test_is_running $1')
     $bundleScript = [regex]::Replace($bundleScript, '(?m)^taskkill /F /IM ([^ >]+)[^\r\n]*$', 'call :orion_test_kill $1')
@@ -266,7 +276,7 @@ exit /b 0
     # only runs with exactly one, but a one-install fixture would have launched a real client
     # from a test whose whole contract is that it launches nothing.
     Assert-False ($bundleScript -match '(?m)^[ \t]*start "" "[^"]+\\Update\.exe"') 'Bundle smoke fixture must not launch a real Discord client.'
-    Set-Content -LiteralPath $bundleScriptPath -Value $bundleScript -Encoding ASCII
+    Set-Content -LiteralPath $bundleScriptPath -Value ($bundleScript -replace "`r?`n", "`r`n") -Encoding ASCII
 
     Set-Content -LiteralPath (Join-Path $bundleCopy 'dist\patcher.js') -Value "// Vencord deadbeef`n// Standalone: true`n// Updater Disabled: true`norion-patcher" -Encoding ASCII
     Set-Content -LiteralPath (Join-Path $bundleCopy 'dist\preload.js') -Value "// Vencord deadbeef`norion-preload" -Encoding ASCII
@@ -282,6 +292,8 @@ exit /b 0
     $sharedPatcher = [IO.Path]::GetFullPath((Join-Path $vencordDist 'patcher.js'))
     $serializedSharedPatcher = $sharedPatcher.Replace('\', '\\')
     Set-Content -LiteralPath (Join-Path $canaryResources 'app.asar') -Value ("require(`"$serializedSharedPatcher`")") -Encoding UTF8
+    $canaryLauncherSettings = Join-Path $local 'DiscordCanary\launcher_settings.toml'
+    Set-Content -LiteralPath $canaryLauncherSettings -Value 'distribution = "app"' -Encoding ASCII
 
     $env:APPDATA = $roaming
     $env:LOCALAPPDATA = $local
@@ -302,6 +314,33 @@ exit /b 0
     $backupDist = Join-Path $roaming 'Vencord\dist.orion-backup'
     Assert-Equal ((Get-Content -LiteralPath (Join-Path $backupDist 'patcher.js') -Raw).Trim()) 'official-patcher' 'Bundle installer must preserve the original patcher in its recovery backup.'
     Assert-Equal ((Get-Content -LiteralPath (Join-Path $backupDist 'renderer.js') -Raw).Trim()) 'official-renderer' 'Bundle installer must preserve the original renderer in its recovery backup.'
+
+    # Same patched Canary, now set to open Phoenix: installing has to bring the launcher back to
+    # the client it patched, or it reports success for one that never loads Orion.
+    Set-Content -LiteralPath $canaryLauncherSettings -Value "distribution = `"phoenix`"`nother = `"phoenix`"" -Encoding ASCII
+    $env:ORION_TEST_RUNNING_DiscordCanary = '1'
+    Push-Location $bundleCopy
+    try {
+        $switchOutput = (& cmd.exe /d /c '.\INSTALL.cmd <nul 2>&1' | Out-String)
+        $switchExit = $LASTEXITCODE
+    } finally { Pop-Location }
+    Assert-Equal $switchExit 0 'Bundle INSTALL.cmd must install into a patched client that Phoenix took over.'
+    Assert-True ($switchOutput.Contains('Switched it back')) 'Bundle INSTALL.cmd must say it switched Discord away from Phoenix.'
+    Assert-Equal ((Get-Content -LiteralPath $canaryLauncherSettings -Raw).Trim()) "distribution = `"app`"`nother = `"phoenix`"" 'Bundle INSTALL.cmd must change the launcher distribution and nothing else.'
+
+    # With no patched client left to go back to, it has to refuse and change nothing.
+    Set-Content -LiteralPath (Join-Path $canaryResources 'app.asar') -Value 'plain discord app' -Encoding UTF8
+    Set-Content -LiteralPath $canaryLauncherSettings -Value 'distribution = "phoenix"' -Encoding ASCII
+    $distBefore = Get-Content -LiteralPath (Join-Path $vencordDist 'patcher.js') -Raw
+    Push-Location $bundleCopy
+    try {
+        $phoenixOutput = (& cmd.exe /d /c '.\INSTALL.cmd <nul 2>&1' | Out-String)
+        $phoenixExit = $LASTEXITCODE
+    } finally { Pop-Location }
+    Assert-Equal $phoenixExit 1 'Bundle INSTALL.cmd must refuse Phoenix when no patched client is left.'
+    Assert-True ($phoenixOutput.Contains('Phoenix') -and $phoenixOutput.Contains('switch back')) 'Bundle INSTALL.cmd must say Phoenix is why, and how to leave it.'
+    Assert-Equal (Get-Content -LiteralPath (Join-Path $vencordDist 'patcher.js') -Raw) $distBefore 'Bundle INSTALL.cmd must not touch the Vencord dist when it refuses Phoenix.'
+    Assert-True (Test-DiscordOnPhoenix -Branch 'canary' -LocalAppData $local) 'Bundle INSTALL.cmd must leave the launcher alone when it refuses Phoenix.'
 } finally {
     $env:APPDATA = $oldAppData
     $env:LOCALAPPDATA = $oldLocalAppData
@@ -333,6 +372,7 @@ Assert-True ($helperText -match 'Restore-VencordAppAsar') 'Shared helper must ex
 Assert-True ($helperText -match 'Write-OrionVencordHealthStamp') 'Managed Vencord builds must persist a runtime health stamp after semantic verification.'
 Assert-True ($helperText -match 'Test-OrionVencordDistHealthy') 'Transactional rollback must require a previously stamped healthy dist.'
 Assert-True ($helperText -match 'Get-FileHash[^\r\n]*SHA256') 'The Vencord health stamp must bind the runtime files with SHA-256 hashes.'
+Assert-True ($install -match 'Test-DiscordOnPhoenix') 'Install must stop before building when Phoenix is the only Discord left.'
 Assert-True ($install -match 'Get-DiscordReopenSet') 'Install must derive its reopen set from the patched target plus previously running clients.'
 Assert-True ($install -match 'Test-AppAsarPointsToPatcher') 'Install verification must use the exact OrionVencord patcher path.'
 Assert-False ($install -match "-like '\*OrionVencord\*'") 'Install verification must not use a loose OrionVencord substring.'

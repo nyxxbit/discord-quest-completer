@@ -4,13 +4,13 @@ A [Vencord](https://vencord.dev) userplugin port of [Orion](../README.md), the a
 
 > **Userplugin only.** Will not be accepted upstream into Vencord, which does not accept plugins that automate Discord features. Install manually as a third-party userplugin.
 
-> **Desktop client only.** Same hard limit as the userscript: Discord's internal Flux stores only exist in the desktop client (Stable, PTB, Canary). Vencord on web/mobile won't work for this plugin.
+> **Desktop client only, and not Phoenix.** Same hard limit as the userscript: Discord's internal Flux stores only exist in the Electron desktop client (Stable, PTB, Canary). Vencord on web/mobile won't work for this plugin, and Vencord does not load in Phoenix, the native client Discord started rolling out in December 2026. Switch back under User Settings, search for Phoenix.
 
 ---
 
 ## Status
 
-**Functional, in sync with userscript v4.11.5.** Quest enrollment, all five task handlers (`VIDEO` / `GAME` / `STREAM` / `ACTIVITY` / `ACHIEVEMENT`), traffic queue with backoff, RunStore patching, and auto-claim are ported. A `/orion` slash command provides start / stop / status from any Discord channel, plus Vencord-only pause / resume controls.
+**Functional, in sync with userscript v4.11.8.** Quest enrollment, all five task handlers (`VIDEO` / `GAME` / `STREAM` / `ACTIVITY` / `ACHIEVEMENT`), traffic queue with backoff, RunStore patching, and auto-claim are ported. A `/orion` slash command provides start / stop / status from any Discord channel, plus Vencord-only pause / resume controls.
 
 **ACHIEVEMENT auto-bypass, confirmed working.** The userscript can run the OAuth2 authorize flow but Discord's renderer CSP blocks the final POST to `*.discordsays.com`. This plugin includes a native module (`native.ts`) that runs those POSTs in the Electron main process, where CSP doesn't apply. Verified against a live `ACHIEVEMENT_IN_ACTIVITY` quest after the user passed age verification. Quests that are still age-gated (HTTP 403 code 50165 from `/proxy-tickets`) still skip; everything else now completes without launching the activity manually.
 
@@ -34,7 +34,7 @@ https://github.com/nyxxbit/discord-quest-completer
 
 It clones the repo into `src/userplugins/discord-quest-completer` and rebuilds. From then on the plugin shows up in the **UserPlugins** settings tab with an update button (`git fetch` + `git rebase origin/HEAD`), so new Orion releases land without touching a terminal.
 
-The install dialog will warn that this plugin **uses native modules**. That is expected and unavoidable: `native.ts` is what runs the `discordsays.com` POSTs in the Electron main process, where Discord's renderer CSP does not apply. Read it before you accept, the file is about 200 lines.
+The install dialog will warn that this plugin **uses native modules**. That is expected and unavoidable: `native.ts` is what runs the `discordsays.com` POSTs in the Electron main process, where Discord's renderer CSP does not apply. Read it before you accept, the file is under 100 lines.
 
 The clone also brings the userscript (`index.js`), `docs/`, and `tools/` along, since the installer clones the whole repo. They are inert: Vencord only ever imports `index.tsx` and `native.ts` from a plugin folder.
 

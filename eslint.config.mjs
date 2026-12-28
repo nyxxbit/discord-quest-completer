@@ -1,5 +1,11 @@
+/*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
 // Minimal flat config for Orion (single-file IIFE, no build system).
-// Run locally with: npx eslint@9 index.js
+// Run locally with: npx eslint@10 index.js
 export default [
     {
         // The Vencord userplugin sources (index.tsx, native.ts, orion.ts, ...)

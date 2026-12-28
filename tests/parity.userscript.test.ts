@@ -1,4 +1,10 @@
 /*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
+/*
  * OrionQuests userscript <-> plugin parity.
  *
  * index.js is the standalone userscript and carries its own copy of the pure helpers that the
@@ -21,7 +27,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { isQuestExpired, recordOutcome as tsRecordOutcome, summarizeRun as tsSummarizeRun } from "../questConfig";
-import { questOrbReward } from "../questRewards";
+import { isPremiumFeatureModule, questOrbReward } from "../questRewards";
+import { createSchedulerLane, type SchedulerLaneOptions } from "../schedulerLane";
 import type { QuestOutcome } from "../types";
 
 const SRC = readFileSync(fileURLToPath(new URL("../index.js", import.meta.url)), "utf8");
@@ -66,23 +73,55 @@ function body(name: string): string {
 // it comes back as a factory that takes the Mods to run against.
 const modPath = join(mkdtempSync(join(tmpdir(), "orion-parity-")), "helpers.cjs");
 writeFileSync(modPath, [
+    `const isPremiumFeatureModule = ${body("isPremiumFeatureModule")};`,
+    `const findPremiumFeatures = ${body("findPremiumFeatures")};`,
     "module.exports = {",
+    "    isPremiumFeatureModule, findPremiumFeatures,",
+    `    eligibilityWith: Mods => (${body("canUseMoreQuestOrbs")}),`,
     `    notExpiredWith: Mods => (${body("notExpired")}),`,
     `    orbReward: ${body("orbReward")},`,
     `    recordOutcome: ${body("recordOutcome")},`,
     `    summarizeRun: ${body("summarizeRun")},`,
+    `    parseDiscordSaysErrorBody: ${body("parseDiscordSaysErrorBody")},`,
+    `    createSchedulerLane: ${body("createSchedulerLane")},`,
     "};",
 ].join("\n"));
 
 const us = createRequire(import.meta.url)(modPath) as {
+    isPremiumFeatureModule: typeof isPremiumFeatureModule;
+    findPremiumFeatures: (cache: Record<string, any>) => any;
+    eligibilityWith: (mods: any) => () => boolean;
+    createSchedulerLane: typeof createSchedulerLane;
     notExpiredWith: (mods: { QuestStore: any; }) => (q: any) => boolean;
     orbReward: (config: any) => { orbs: number; premium: number; } | null;
     recordOutcome: (m: Map<string, string>, id: string, o: string) => void;
-    summarizeRun: (m: Map<string, string>) => { finished: number; blocked: number; failed: number; line: string; playDone: boolean; };
+    summarizeRun: (m: Map<string, string>, waiting?: number) => { finished: number; blocked: number; failed: number; line: string; playDone: boolean; };
+    parseDiscordSaysErrorBody: (body: unknown) => any;
 };
 
 test("every pure helper we rely on still extracts from index.js", () => {
-    for (const fn of [us.notExpiredWith, us.orbReward, us.recordOutcome, us.summarizeRun]) assert.equal(typeof fn, "function");
+    for (const fn of [us.notExpiredWith, us.orbReward, us.recordOutcome, us.summarizeRun, us.parseDiscordSaysErrorBody]) assert.equal(typeof fn, "function");
+});
+
+test("userscript Discord Says wire contract carries quest_id and preserves JSON errors", () => {
+    assert.ok(
+        SRC.includes("JSON.stringify({ progress: t.target, quest_id: q.id })"),
+        "userscript progress payload lost quest_id",
+    );
+
+    assert.ok(
+        SRC.includes("if (status < 200 || status >= 300) throw { status, body };"),
+        "DiscordNative transport stopped propagating non-2xx responses",
+    );
+
+    const parsed = us.parseDiscordSaysErrorBody(
+        '{"status":"error","message":"quest_id missing in request body"}',
+    );
+    assert.deepEqual(parsed, { status: "error", message: "quest_id missing in request body" });
+    assert.equal(us.parseDiscordSaysErrorBody("not-json"), "not-json");
+
+    const alreadyParsed = { code: 50165, message: "age gated" };
+    assert.equal(us.parseDiscordSaysErrorBody(alreadyParsed), alreadyParsed);
 });
 
 // ---- orbReward <-> questOrbReward -------------------------------------------------------------
@@ -110,6 +149,73 @@ test("orbReward agrees with questOrbReward on every reward shape", () => {
     }
 });
 
+// ---- premium reward display ---------------------------------------------------------------
+test("premium module detection rejects translation proxies without reading message keys", () => {
+    let reads = 0;
+    const messages = new Proxy({}, {
+        get(_target, key) {
+            if (typeof key === "symbol") return undefined;
+            reads++;
+            return () => "translation";
+        }
+    });
+    const tagged = {
+        [Symbol.toStringTag]: "IntlMessagesProxy",
+        canUseMoreQuestOrbs: () => "translation",
+        canUseShopDiscounts: () => "translation",
+    };
+    const native = {
+        get canUseMoreQuestOrbs() { return () => true; },
+        canUseShopDiscounts: () => true,
+    };
+    for (const check of [isPremiumFeatureModule, us.isPremiumFeatureModule]) {
+        assert.equal(check(messages), false);
+        assert.equal(check(tagged), false);
+        assert.equal(check(native), true);
+        assert.equal(check({ canUseMoreQuestOrbs: true, canUseShopDiscounts: true }), false);
+    }
+    assert.equal(us.findPremiumFeatures({ a: { exports: { messages, tagged } }, b: { exports: { native } } }), native);
+    assert.equal(reads, 0);
+});
+
+test("userscript reward display retries a late module and preserves explicit ineligibility", () => {
+    const user = { premiumType: 2 };
+    let eligible = true;
+    const cache: Record<string, any> = {};
+    let lookups = 0;
+    const Mods = {
+        UserStore: { getCurrentUser: () => user },
+        FindPremium: () => { lookups++; return us.findPremiumFeatures(cache); },
+    };
+    const eligibility = us.eligibilityWith(Mods);
+    assert.equal(eligibility(), false);
+    cache.premium = { exports: { canUseMoreQuestOrbs: () => eligible, canUseShopDiscounts: () => true } };
+    assert.equal(eligibility(), true);
+    eligible = false;
+    assert.equal(eligibility(), false);
+    assert.equal(lookups, 2);
+});
+
+test("userscript reward display retries after a failed premium check", () => {
+    let ready = false;
+    const native = {
+        canUseMoreQuestOrbs: () => {
+            if (!ready) throw Error("not ready");
+            return true;
+        },
+        canUseShopDiscounts: () => true,
+    };
+    let lookups = 0;
+    const eligibility = us.eligibilityWith({
+        UserStore: { getCurrentUser: () => ({}) },
+        FindPremium: () => { lookups++; return native; },
+    });
+    assert.equal(eligibility(), false);
+    ready = true;
+    assert.equal(eligibility(), true);
+    assert.equal(lookups, 2);
+});
+
 // ---- recordOutcome + summarizeRun <-> the .ts -------------------------------------------------
 // 'filtered' is a plugin-only outcome (Orb-only setting); the userscript never records it, so the
 // shared corpus stays within the outcomes both engines produce.
@@ -125,13 +231,13 @@ const OUTCOME_CORPUS: Array<Array<[string, QuestOutcome]>> = [
 ];
 
 test("recordOutcome + summarizeRun agree with the plugin on counts, wording and the done sound", () => {
-    for (const seq of OUTCOME_CORPUS) {
+    for (const seq of OUTCOME_CORPUS) for (const waiting of [0, 2]) {
         const mine = new Map<string, string>();
         const ts = new Map<string, QuestOutcome>();
         for (const [id, o] of seq) { us.recordOutcome(mine, id, o); tsRecordOutcome(ts, id, o); }
-        const a = us.summarizeRun(mine);
-        const b = tsSummarizeRun(ts);
-        const where = JSON.stringify(seq);
+        const a = us.summarizeRun(mine, waiting);
+        const b = tsSummarizeRun(ts, waiting);
+        const where = `${JSON.stringify(seq)} waiting=${waiting}`;
         assert.equal(a.finished, b.finished, `finished differ for ${where}`);
         assert.equal(a.blocked, b.blocked, `blocked differ for ${where}`);
         assert.equal(a.failed, b.failed, `failed differ for ${where}`);
@@ -169,3 +275,37 @@ test("notExpired agrees with the plugin's isQuestExpired on every store and ques
     }
     assert.deepEqual(mismatches, [], `userscript and plugin disagree on expiry:\n  ${mismatches.join("\n  ")}`);
 });
+
+// Execute the same scheduling regression against both actual implementations. Delayed workers
+// and startup delays are controlled without real timers or network calls.
+for (const [name, make] of [["plugin", createSchedulerLane], ["userscript", us.createSchedulerLane]] as const) {
+    test(`${name}: new scans fill free slots while prior work is still pending`, async () => {
+        const started: string[] = [];
+        const ends: Array<() => void> = [];
+        const errors: unknown[] = [];
+        const options: SchedulerLaneOptions = {
+            getLimit: () => 2,
+            isRunning: () => true,
+            stagger: async () => {},
+            onError: error => errors.push(error),
+        };
+        const lane = make(options);
+        const task = (id: string) => ({
+            isActive: () => true,
+            run: () => { started.push(id); return new Promise<void>(resolve => ends.push(resolve)); },
+        });
+        const flush = async () => { for (let n = 0; n < 20; n++) await Promise.resolve(); };
+        lane.submit([task("first")]);
+        await flush();
+        lane.submit([task("second"), task("third")]);
+        await flush();
+        assert.deepEqual(started, ["first", "second"]);
+        ends[0]();
+        await flush();
+        assert.deepEqual(started, ["first", "second", "third"]);
+        ends[1](); ends[2]();
+        await flush();
+        assert.equal(lane.busy(), false);
+        assert.deepEqual(errors, []);
+    });
+}

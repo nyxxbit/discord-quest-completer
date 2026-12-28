@@ -21,7 +21,7 @@ git clone https://github.com/nyxxbit/discord-quest-completer.git
 cd discord-quest-completer
 
 # userscript: lint + syntax check
-npx eslint@9 index.js
+npx eslint@10 index.js
 node --check index.js
 
 # plugin: the unit tests, no Vencord checkout needed
@@ -77,7 +77,7 @@ A change to the plugin needs the same pass inside a real Vencord build, not just
 
 ## Pull request checklist
 
-- [ ] ESLint passes (`npx eslint@9 index.js`).
+- [ ] ESLint passes (`npx eslint@10 index.js`).
 - [ ] `node --check index.js` passes.
 - [ ] Unit tests pass (`npx tsx@4 --test tests/*.test.ts`), with a new test when the change is to logic they cover.
 - [ ] Manually tested in the Discord desktop client.

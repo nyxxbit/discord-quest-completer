@@ -1,0 +1,3 @@
+OrionQuests, a Discord quest utility
+Copyright (c) {year} {author}
+SPDX-License-Identifier: MIT

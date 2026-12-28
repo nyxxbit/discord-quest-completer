@@ -29,6 +29,8 @@ That's the entire trick.
    ==========================================
    ```
 3. Leave it open. Paste the userscript into Discord's DevTools console as usual. It'll detect the relay automatically.
+
+   If the window says `Failed to bind 127.0.0.1:43210` and then `Using 23210 instead`, that is fine: Windows had that port reserved, which WSL 2 with mirrored networking does for a block of 4096 ports whose position varies by machine. The userscript looks on 23210 too.
 4. Done. Close the window with Ctrl+C or the X button when you're done.
 
 ### Linux / macOS (and from-source)
@@ -83,9 +85,10 @@ Response:
 
 - Listens only on `127.0.0.1`, so it is not reachable from other machines on your network.
 - Whitelists upstream hosts to `^[0-9]+\.discordsays\.com$` and the two `acf` paths the bypass uses. Won't forward to arbitrary URLs, and won't follow a redirect off that list.
-- Rejects a request whose `Host` header isn't `127.0.0.1:43210`, which is what a DNS-rebinding attack looks like.
+- Rejects a request whose `Host` header isn't the exact address it is listening on (`127.0.0.1:43210`, or `127.0.0.1:23210` on the fallback), which is what a DNS-rebinding attack looks like.
 - Drops every header except the six the bypass needs, so a caller can't smuggle a `Cookie` upstream.
 - Requires the header `X-Orion-Relay: 1` on `/proxy`, and reflects `Access-Control-Allow-Origin` only back to `discord.com`. Together those mean a web page you happen to have open cannot drive the relay: a custom header forces the browser through a CORS preflight, and the preflight only answers Discord. **This was a real hole before v4.11.3.** Withholding the CORS header stopped another site reading the reply, but a page could still send the request as `text/plain`, which skips the preflight entirely, and the relay forwarded it. Update the relay when you update the userscript; `tools/tests/relay-regression.py` is the check.
+- Names itself on `/health` (`"name":"orion-relay"`), and the userscript only talks to a listener that does. Before v4.11.7 any service answering 200 on `127.0.0.1:43210/health` would have been taken for the relay and handed the Discord Says token.
 - No credentials are stored or logged. The console line shows the upstream path and host, never the token.
 - The script source is short, so read it before you run it.
 

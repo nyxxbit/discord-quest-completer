@@ -1,4 +1,10 @@
 /*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
+/*
  * OrionQuests companion event contract.
  *
  * Human-readable Logger output is intentionally not the machine API. Companion consumers get

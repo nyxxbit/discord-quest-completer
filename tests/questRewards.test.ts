@@ -1,4 +1,10 @@
 /*
+ * OrionQuests, a Discord quest utility
+ * Copyright (c) 2026 Gabriel Bertolassi
+ * SPDX-License-Identifier: MIT
+ */
+
+/*
  * OrionQuests Orb reward parsing tests.
  * Run from a Vencord checkout:
  * pnpm exec tsx --test src/userplugins/discord-quest-completer/tests/questRewards.test.ts

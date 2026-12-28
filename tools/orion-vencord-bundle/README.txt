@@ -157,6 +157,13 @@ of what you are installing is Vencord.
   build, and package before restoring them; a copied-out dist fails
   the provenance check because its source tree is no longer available.
 
+  The source tree must also be checked out at the exact commit pinned
+  by the release script (-VencordRef, default 39263b01). The script
+  verifies both the git HEAD of the source tree and the Vencord hash
+  embedded in dist/patcher.js against that revision. A manual
+  -BundleDist from any other commit is rejected, so a stale Vencord
+  checkout cannot be packaged by accident again.
+
 * The OrionQuests plugin itself is MIT.
   Copyright (c) 2026 Gabriel Bertolassi.
   Source: github.com/nyxxbit/discord-quest-completer

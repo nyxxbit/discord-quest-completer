@@ -1,8 +1,10 @@
 /*
- * OrionQuests, a Vencord userplugin
+ * OrionQuests, a Discord quest utility
  * Copyright (c) 2026 nyxxbit
  * SPDX-License-Identifier: MIT
- *
+ */
+
+/*
  * Pure helpers for Discord's legacy taskConfig and current taskConfigV2 shapes.
  */
 
@@ -129,7 +131,10 @@ export interface QuestRunnability {
     keys: string[];
     /** What detectType made of the quest, or null when it made nothing of it. */
     detected: DetectedTask | null;
-    /** IS_DESKTOP. The web client cannot spoof a game process or a stream. */
+    /**
+     * Official desktop client only. The web client cannot spoof a game, and Discord refuses
+     * Vesktop's PLAY_ON_DESKTOP heartbeats (issue #103). STREAM rides the same desktop session.
+     */
     isDesktop: boolean;
 }
 
@@ -169,7 +174,7 @@ export function questBlocker(q: QuestRunnability): string | null {
     const { type, target, appId } = q.detected;
 
     if (!q.isDesktop && (type === "GAME" || type === "STREAM")) {
-        return `"${q.name}" needs the desktop app for its ${type} task.`;
+        return `"${q.name}" needs the official Discord desktop app for its ${type} task.`;
     }
     if (target <= 0) return `"${q.name}" has an invalid target (${target}).`;
     if ((type === "GAME" || type === "STREAM") && !appId) {
@@ -198,7 +203,7 @@ export function recordOutcome(outcomes: Map<string, QuestOutcome>, id: string, o
  * that every quest was completed, with the done sound. Counting outcomes instead of quests that
  * gained completedAt fixes both that and the quest counted as finished and skipped at once.
  */
-export function summarizeRun(outcomes: Map<string, QuestOutcome>): RunSummary {
+export function summarizeRun(outcomes: Map<string, QuestOutcome>, waiting = 0): RunSummary {
     let finished = 0, blocked = 0, filtered = 0, failed = 0;
     for (const outcome of outcomes.values()) {
         if (outcome === "completed") finished++;
@@ -210,7 +215,8 @@ export function summarizeRun(outcomes: Map<string, QuestOutcome>): RunSummary {
     // A filtered quest has to keep this run off the "all completed" line. A run where Orb-only
     // left out every quest there was did nothing, and announcing that as everything completed,
     // with the done sound, is the same false success failTask used to produce.
-    if (!blocked && !filtered && !failed) {
+    // The same goes for quests waiting out an enrollment block.
+    if (!blocked && !filtered && !failed && !waiting) {
         return { finished, blocked, filtered, failed, line: "All available quests are completed!", playDone: true };
     }
 
@@ -219,6 +225,7 @@ export function summarizeRun(outcomes: Map<string, QuestOutcome>): RunSummary {
     if (blocked) parts.push(`${blocked} skipped because this client cannot drive them`);
     if (filtered) parts.push(`${filtered} left out because they pay no Orbs`);
     if (failed) parts.push(`${failed} failed`);
+    if (waiting) parts.push(`${waiting} waiting for Discord to accept new quests again`);
     return { finished, blocked, filtered, failed, line: `Nothing left to run. ${parts.join(", ")}.`, playDone: finished > 0 };
 }
 
@@ -226,11 +233,12 @@ export function summarizeRun(outcomes: Map<string, QuestOutcome>): RunSummary {
  * Message lines for quests that share one game.
  *
  * Several quests can be the same game (same application id, usually one quest offered per
- * region). They all progress at once: Discord credits play time to every enrolled quest of that
- * game while it runs once, so they finish together even though the scheduler only ever drives
- * one at a time. Issue #95 read that as the concurrency limit being bypassed, so the run says
- * plainly that it is not. Only GAME quests share this way, since the shared signal is play time;
- * WATCH_VIDEO, STREAM, ACTIVITY and ACHIEVEMENT each progress per quest.
+ * region). Discord credits play time to the enrolled quests of that game while it runs, so more
+ * than one can move even though the scheduler only ever drives one at a time. Issue #95 read that
+ * as the concurrency limit being bypassed, so the run says plainly that it is not. It does not
+ * promise they finish together: measured live, the credit rotates between them, their values
+ * diverge, and a quest not yet accepted gets none. Only GAME quests share this way, since the
+ * shared signal is play time; WATCH_VIDEO, STREAM, ACTIVITY and ACHIEVEMENT each progress per quest.
  */
 export function summarizeSharedGameQuests(
     tasks: ReadonlyArray<{ appId: string | number; name: string; type: string; }>,
@@ -248,7 +256,7 @@ export function summarizeSharedGameQuests(
     const lines: string[] = [];
     for (const { name, count } of groups.values()) {
         if (count < 2) continue;
-        lines.push(`${count} "${name}" quests are the same game, so Discord credits all ${count} while it runs once and they finish together. The limit still drives one at a time.`);
+        lines.push(`${count} "${name}" quests are the same game. Discord can credit every accepted one while that game runs, so more than one may move even though the limit drives one at a time.`);
     }
     return lines;
 }
@@ -303,9 +311,9 @@ export function pickExecutable(executables: unknown, cleanName: string): { exeNa
     // the same game from one run to the next. Rank them instead, and break ties by name, so the
     // same app always produces the same answer.
     const rank = (n: string): string => [
-        /(^|[-_./ ])test([-_. ]|\.exe$)/i.test(n) ? "1" : "0",   // an internal build
-        /launcher/i.test(n) ? "1" : "0",                          // the launcher, not the game
-        n.includes("/") ? "1" : "0",                              // needs a directory guessed
+        /(^|[-_./ ])test([-_. ]|\.exe$)/i.test(n) ? "1" : "0", // an internal build
+        /launcher/i.test(n) ? "1" : "0", // the launcher, not the game
+        n.includes("/") ? "1" : "0", // needs a directory guessed
         n,
     ].join("");
     const chosen = win32.slice().sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))[0];
