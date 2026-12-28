@@ -8,7 +8,7 @@ Completes Discord Quests without playing them. It reads the quests you're eligib
 
 It handles all five quest types: play a game, stream a game, watch a video, join an activity, and earn an achievement inside an activity. That last one is the reason this project exists, and none of the other tools listed at the bottom of this page do it.
 
-Two ways to run it. A single userscript you paste into DevTools, or a Vencord plugin that starts with Discord. Same engine, kept in sync, in this repo.
+Three ways to run it. A single userscript you paste into DevTools, a Vencord plugin that starts with Discord, or a build of that plugin for Phoenix, Discord's new native client. Same engine, kept in sync, in this repo.
 
 > [!CAUTION]
 > **Discord has been enforcing against quest automation since April 2026.** People have had system messages land on their account after running automation, any automation, not only this. That is the trade you are making.
@@ -26,11 +26,11 @@ Two ways to run it. A single userscript you paste into DevTools, or a Vencord pl
 > **The achievement bypass is the riskiest part of this tool, by a distance.** To complete an `ACHIEVEMENT_IN_ACTIVITY` quest it runs a real OAuth2 authorization against the quest's application on your account (scopes `identify applications.commands applications.entitlements`), mints a proxy ticket, posts forged progress to the activity backend on `discordsays.com`, then revokes the grant it created. That is forging progress with your logged-in account, which is precisely the behaviour being enforced against. It asks before every authorization: the userscript shows a confirm dialog, the plugin keeps it behind a setting that is off until you turn it on. What goes to `discordsays.com` is the app's OAuth code, the proxy ticket, and a progress number. Never your token, email, or password. If you would mind losing the account, don't run this on it.
 
 > [!IMPORTANT]
-> **Orion does not run on Phoenix**, the native Rust client Discord started moving people to in December 2026. There is no Electron in it for Vencord to patch and no JavaScript console to paste the userscript into, so none of the downloads below work there. To keep using Orion, run one of the installers: they patch the classic app and switch Discord back to it. If one says the classic app is gone, switch back in Discord first (User Settings, search for Phoenix) and run it again. Userscript users switch back the same way. Phoenix support is being built inside Orion, in [#114](https://github.com/nyxxbit/discord-quest-completer/issues/114).
+> **Discord is moving people to Phoenix**, its native Rust client, since December 2026. There is no Electron in it for Vencord to patch and no JavaScript console to paste the userscript into, so Orion runs there as a plugin for [Sunbird](https://github.com/sunbird-tools/sunbird), a client mod made for Phoenix: see [Quick start, Phoenix](#quick-start-phoenix). That build is new and leaves achievement quests out. To stay on the classic app instead, run one of the installers: they patch it and switch Discord back to it. If one says the classic app is gone, switch back in Discord first (User Settings, search for Phoenix) and run it again. Userscript users switch back the same way.
 
 ## Which download you want
 
-The [latest release](https://github.com/nyxxbit/discord-quest-completer/releases/latest) ships four files and most people need one or two of them.
+The [latest release](https://github.com/nyxxbit/discord-quest-completer/releases/latest) ships six files and most people need one or two of them.
 
 | File | What it is | Who it's for |
 |---|---|---|
@@ -38,6 +38,8 @@ The [latest release](https://github.com/nyxxbit/discord-quest-completer/releases
 | `orion-relay-vX.zip` | A small localhost HTTP listener on `127.0.0.1:43210`, or `23210` when Windows reserves that port. PowerShell and Python versions. | Only if you want achievement quests **and** you're using the userscript without the plugin. Explained under [Achievement quests](#achievement-quests). |
 | `orion-vencord-bundle-vX.zip` | Copies a prebuilt Vencord over an existing Vencord install. `INSTALL.cmd`, no build tools. | Someone non-technical who already has Vencord and wants this working in one double-click. Freezes their Vencord version, see the note below. |
 | `orion-devbuild-installer-vX.zip` | Builds Vencord from source with the plugin in it, as a real git clone. | Same person, but they want Vencord to keep auto-updating. Takes 5 to 15 minutes and downloads roughly 300 MB. Pulls Node LTS and Git via winget if missing. |
+| `orion-phoenix.js` | The plugin built for Discord Phoenix, as a Sunbird plugin. | Anyone on Phoenix. Sunbird can fetch it for you, see [Quick start, Phoenix](#quick-start-phoenix). |
+| `external.json` | What Sunbird reads to install and update `orion-phoenix.js`. | Nobody downloads this one by hand. |
 
 The two installers exist because copying a prebuilt Vencord over someone's install has to disable Vencord's updater to be safe. `orion-vencord-bundle` accepts that and freezes the version. `orion-devbuild-installer` avoids it by building from a git checkout, so Vencord updates itself normally and the plugin is recompiled back in each time. Both are Windows only and both include a README.
 
@@ -62,6 +64,16 @@ Close Discord, edit `%appdata%/discord/settings.json`:
 
 Restart Discord.
 </details>
+
+## Quick start, Phoenix
+
+1. Install [Sunbird](https://github.com/sunbird-tools/sunbird#install) and open Discord through the shortcut it adds. Sunbird follows specific Discord builds and tells you when yours is newer than the one it knows.
+2. In Discord, open Settings, Sunbird, Plugin Catalog. Press the plus button (Add Repository), type `nyxxbit/discord-quest-completer`, and install Orion Phoenix from the list. Updates show up in the same settings.
+3. In any chat, run `/orion` with `start`. `status` lists what is running and `stop` ends it.
+
+Phoenix has no list of running games to put a fake one in, so there Orion sends the quest heartbeat itself, the same request Discord would send, once a minute. Game, video and activity quests run. Achievement quests are skipped, and hiding your activity, the completion sound and the play session tail have nothing to act on in that client.
+
+Installing a downloaded `orion-phoenix.js` with the + File button works too, without the updates. Keep the file name as it is: Sunbird names a plugin after its file, so `orion-phoenix (1).js` would run as a second Orion beside the first.
 
 ## What it does per quest type
 
@@ -134,7 +146,7 @@ Stopping is meant to leave nothing behind. The patched store methods are restore
 
 Vanilla Discord **Stable** is only partly usable. A Stable build changed the webpack runtime so `webpackChunkdiscord_app.push` stopped exposing the live module cache after boot, which the userscript needs ([#20](https://github.com/nyxxbit/discord-quest-completer/issues/20)). Three ways around it: run the userscript with Vencord installed and it uses Vencord's Webpack API instead, install the plugin, or use Canary or PTB, where the native path still works as long as they are running the classic app and not Phoenix.
 
-**Phoenix**, Discord's native Rust client, runs none of this: no Vencord, no userscript, no plugin. The installers switch Discord back to the classic app when it is still there to patch, and stop with a message when it isn't. See the note at the top.
+**Phoenix**, Discord's native Rust client, runs neither the userscript nor Vencord. It has its own build of the plugin, installed through Sunbird ([Quick start, Phoenix](#quick-start-phoenix)). The installers switch Discord back to the classic app when it is still there to patch, and stop with a message when it isn't.
 
 In a browser or on mobile through a script-injection extension, video and activity quests work. Game and stream quests are filtered out, because they require the desktop client to exist at all. The same goes for Vesktop and forks of it such as Equibop: they can fake the running game, but Discord answers their game heartbeats with 401, code 40001, so the plugin leaves those quests out there too ([#103](https://github.com/nyxxbit/discord-quest-completer/issues/103)).
 

@@ -93,7 +93,7 @@ A change to the plugin needs the same pass inside a real Vencord build, not just
 1. Merge PR(s) into `main`.
 2. Confirm `CONFIG.VERSION` in `index.js` matches the new tag.
 3. Update README (badge, header, changelog) in the same or follow-up commit.
-4. `gh release create vX.Y.Z ./index.js --title "vX.Y.Z: <short summary>" --notes "..."` always attaches `index.js` as an asset.
+4. Run `tools/package-release.ps1` and attach every file it lists: `gh release create vX.Y.Z <files> --title "vX.Y.Z: <short summary>" --notes "..."`. None of them is optional. Sunbird installs and updates the Phoenix build from the `external.json` of the latest release, so a release without it cuts those users off.
 
 ## Reporting issues
 

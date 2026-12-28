@@ -45,6 +45,11 @@ OrionQuest/
 ├── companionEvents.ts             # structured event bus for companion plugins
 ├── types.ts  ├── util.ts
 │
+├── phoenix/                       # the build for Discord Phoenix, see Phoenix build below
+│   ├── index.ts                   # entry: the /orion command, the first quest list, unload
+│   ├── host.ts                    # stands in for Vencord and Discord's stores
+│   └── globals.ts                 # browser globals Sunbird's runtime does not have
+│
 ├── tests/                         # node:test suites for the modules above.
 │                                  # `npx tsx@4 --test tests/*.test.ts`, no Vencord needed.
 ├── docs/
@@ -55,7 +60,8 @@ OrionQuest/
 │   │   ├── orion-relay.ps1  ├── orion-relay.py  ├── start-relay.cmd  └── README.md
 │   ├── orion-vencord-bundle/      # non-tech installer, copies a prebuilt Vencord over an install
 │   ├── orion-devbuild-installer/  # non-tech installer, builds Vencord from source + auto-update
-│   ├── package-release.ps1        # builds the release zips
+│   ├── package-release.ps1        # builds every release asset
+│   ├── build-phoenix.mjs          # bundles phoenix/ into orion-phoenix.js and its index
 │   └── tests/                     # PowerShell regression tests for the installers
 └── .github/
     └── workflows/                 # CI: userscript lint/syntax, unit tests, Vencord plugin build
@@ -245,7 +251,7 @@ All already in code, not proposals:
 ## Compatibility
 
 - **Discord Desktop** (Stable, PTB, Canary), on the Electron client. Stable needs Vencord for store discovery (issue #20).
-- **Phoenix**: not supported. Discord's native Rust client has no `app.asar` for Vencord to patch and no JavaScript to hook. The launcher picks the client from `distribution` in `%LOCALAPPDATA%\Discord*\launcher_settings.toml`, and a patched `app-*` folder can still sit beside Phoenix, so an install only counts once that key is back on `app`. Vencord's installer does that for the devbuild, `INSTALL.cmd` does it for the bundle, and Vencord's `BlockPhoenix` plugin keeps it there.
+- **Phoenix**: Discord's native Rust client has no `app.asar` for Vencord to patch and no JavaScript to hook. Orion runs there only as a Sunbird plugin, described in [Phoenix build](#phoenix-build). The launcher picks the client from `distribution` in `%LOCALAPPDATA%\Discord*\launcher_settings.toml`, and a patched `app-*` folder can still sit beside Phoenix, so an install only counts once that key is back on `app`. Vencord's installer does that for the devbuild, `INSTALL.cmd` does it for the bundle, and Vencord's `BlockPhoenix` plugin keeps it there.
 - **Browsers / script-injection mobile browsers**: web-compatible quests only; `GAME`/`STREAM` are filtered out via `SYS.IS_DESKTOP`.
 - **Vesktop / Equibop**: treated like a browser for `GAME`/`STREAM`. The plugin gates on `IS_DISCORD_DESKTOP` alone, because Discord answers a Vesktop session's `PLAY_ON_DESKTOP` heartbeat with 401, code 40001 (#103), even though the running-game spoof installs fine there.
 - **ACHIEVEMENT bypass on Desktop**: needs the relay or the Vencord plugin (CSP can't be escaped from the renderer alone). On web Discord the direct fetch works.
@@ -298,6 +304,16 @@ lifecycle messages that exist before the `Logger` does, and no companion should 
 ## Contributing
 
 See `CONTRIBUTING.md` in the repo root.
+
+### Phoenix build
+
+`tools/build-phoenix.mjs` bundles the plugin as it is, with every Vencord import pointed at `phoenix/host.ts`. There is no second engine: `orion.ts`, `tasks.ts` and `index.tsx` are the same files, and the host gives them a dispatcher, a quest store fed by the API replies, and `RestAPI` on top of Sunbird's `phoenix.discord`.
+
+What differs is who sends the quest heartbeat. In Electron the engine puts a fake game in `RunningGameStore` and Discord's own manager sends the beats. Phoenix has no store to put it in, so the host listens to the same `RUNNING_GAMES_CHANGE` the patcher dispatches and sends `/quests/{id}/heartbeat` itself, once a minute for every accepted quest of that game, and a terminal one when the game comes down.
+
+Sunbird runs plugins in QuickJS with a frozen `globalThis`, so timers, `console` and `AbortController` are injected by esbuild from `phoenix/globals.ts` instead of being added there. Sliders become lists, because Sunbird 0.8.9 takes the client down when one settings page holds two sliders or two number fields.
+
+Sunbird installs the plugin from the `external.json` of our latest release, whichever that is. Every release has to carry it, or Phoenix users lose both the install and the updates; `package-release.ps1` builds it with the rest.
 
 ### Run-owned scheduler lanes
 
