@@ -5,17 +5,22 @@
  */
 
 /*
- * Bundles the plugin for Discord Phoenix into the single file Sunbird installs.
+ * Bundles the plugin for Discord Phoenix into orion-phoenix.js, the single file Sunbird installs,
+ * and writes external.json, which Sunbird reads from our latest release to install and update it.
+ * It looks for <name>.js beside that index, so the two names have to agree.
  *
- *   node tools/build-phoenix.mjs [outfile]      default: tools/orion-phoenix.js
+ *   node tools/build-phoenix.mjs [outdir]      default: tools
  */
 
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const outfile = process.argv[2] ?? `${root}tools/orion-phoenix.js`;
+const outdir = process.argv[2] ?? `${root}tools`;
+const name = "orion-phoenix", description = "Completes Discord Quests for you";
 const version = readFileSync(`${root}index.tsx`, "utf8").match(/PLUGIN_VERSION = "v([\d.]+)"/)[1];
 
 const vencord = ["@api/Commands", "@api/DataStore", "@api/Settings", "@api/UserSettings", "@utils/Logger", "@utils/types", "@webpack", "@webpack/common"];
@@ -28,10 +33,16 @@ const bundle = execSync([
     ...Object.entries(defines).map(([name, value]) => `--define:${name}=${value}`),
 ].join(" "), { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
 
-writeFileSync(outfile, `// @description Completes Discord Quests for you
+const plugin = `// @description ${description}
 // @version ${version}
 // @author syntt_
 // @platform desktop
 // @permissions discord messages
-${bundle}`);
-console.log(`${outfile} v${version}, ${(bundle.length / 1024).toFixed(0)} KB`);
+${bundle}`;
+writeFileSync(join(outdir, `${name}.js`), plugin);
+writeFileSync(join(outdir, "external.json"), JSON.stringify([{
+    name, version, description, platform: "desktop",
+    warning: "Automating quests is against Discord's terms and can get quests locked on your account.",
+    sha256: createHash("sha256").update(plugin).digest("hex"),
+}], null, 2));
+console.log(`${name}.js v${version}, ${(plugin.length / 1024).toFixed(0)} KB`);

@@ -11,6 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,9 +22,8 @@ import vm from "node:vm";
 const dir = mkdtempSync(join(tmpdir(), "orion-phoenix-"));
 let bundle = "";
 before(() => {
-    const file = join(dir, "orion.js");
-    execFileSync(process.execPath, [fileURLToPath(new URL("../tools/build-phoenix.mjs", import.meta.url)), file]);
-    bundle = readFileSync(file, "utf8");
+    execFileSync(process.execPath, [fileURLToPath(new URL("../tools/build-phoenix.mjs", import.meta.url)), dir]);
+    bundle = readFileSync(join(dir, "orion-phoenix.js"), "utf8");
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -227,6 +227,14 @@ test("nothing is accepted while Discord blocks new quests", async () => {
     assert.match(await host.orion("start"), /1 quest\(s\) wait until/);
     await host.run(5 * 60_000);
     assert.deepEqual(host.sent, []);
+});
+
+test("the index points Sunbird at the file beside it", () => {
+    const [entry] = JSON.parse(readFileSync(join(dir, "external.json"), "utf8"));
+    const file = readFileSync(join(dir, `${entry.name}.js`));
+    assert.match(entry.name, /^[\w-]{1,64}$/);
+    assert.equal(entry.sha256, createHash("sha256").update(file).digest("hex"));
+    assert.ok(file.includes(`// @version ${entry.version}\n`));
 });
 
 test("the command declares only what Sunbird accepts, and unloading stops the engine", async () => {
