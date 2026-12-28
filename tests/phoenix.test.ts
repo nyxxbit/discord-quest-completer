@@ -48,7 +48,7 @@ function apiQuest(id: string, key: string, target: number, name: string, app = `
     };
 }
 
-function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUntil?: string; heartbeat?: { status: number; body: unknown; }; list?(now: number): number; enrollDelay?: number; } = {}) {
+function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUntil?: string; heartbeat?: { status: number; body: unknown; }; list?(now: number): number; enrollDelay?: number; retryAfter?: number; } = {}) {
     let now = 0, userId = "42", lists = 0;
     const sleepers: { at: number; wake(): void; }[] = [];
     const sent: { path: string; body: any; at: number; }[] = [];
@@ -64,7 +64,7 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
     const phoenix: any = {
         platform: "windows",
         log: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
-        sleep: (ms: number) => new Promise<void>(wake => sleepers.push({ at: now + ms, wake })),
+        sleep: (ms: number) => new Promise<void>(wake => sleepers.push({ at: now + Math.min(ms, 3_600_000), wake })), // Sunbird's own ceiling
         here: () => ({ userId, channelId: "7", guildId: null }),
         onAccountSwitch(fn: (id: string) => void) { switched = fn; }, onUnload(fn: () => void) { unload = fn; },
         storage: { get: () => undefined, set() { }, delete() { } },
@@ -88,6 +88,7 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
                 const quest = quests.find(q => q.id === id)!;
                 const [key, task] = Object.entries<any>(quest.config.task_config_v2.tasks)[0];
                 if (action === "enroll" && options.enrollDelay) await phoenix.sleep(options.enrollDelay);
+                if (action === "enroll" && options.retryAfter && sent.length === 1) return reply(429, { retry_after: options.retryAfter });
                 if (action === "enroll") quest.user_status = { user_id: "42", quest_id: id, enrolled_at: "2026-12-27T00:00:00Z", completed_at: null, progress: {} };
                 else if (action === "heartbeat" && options.heartbeat) return reply(options.heartbeat.status, options.heartbeat.body);
                 else {
@@ -219,6 +220,15 @@ test("a refused heartbeat gives up with Discord's reason", async () => {
     await host.run(10 * 60_000);
     assert.ok(host.logs.some(l => l.includes("HTTP 401, code 40001, Unauthorized")), host.logs.join("\n"));
     assert.ok(host.logs.some(l => l.includes("Nothing left to run. 1 failed.")), host.logs.join("\n"));
+});
+
+test("a retry waits as long as Discord asked, past the hour one Sunbird sleep lasts", async () => {
+    const host = phoenixHost([apiQuest(VIDEO, "WATCH_VIDEO", 30, "A video")], { retryAfter: 2.5 * 3600 });
+    await host.run(1000);
+    await host.orion("start");
+    await host.run(3 * 3_600_000);
+    const [first, second] = host.sent.filter(r => r.path === `/quests/${VIDEO}/enroll`);
+    assert.ok(second.at - first.at >= 2.5 * 3_600_000, `retried after ${(second.at - first.at) / 3_600_000} h`);
 });
 
 test("nothing is accepted while Discord blocks new quests", async () => {

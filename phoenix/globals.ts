@@ -15,7 +15,13 @@ declare const phoenix: any;
 const live = new Set<number>();
 let lastTimer = 0;
 
-const after = (id: number, ms: number, fn: () => void) => phoenix.sleep(ms).then(() => { if (live.has(id)) fn(); });
+const HOUR = 3_600_000;
+
+/** Sunbird ends a sleep after an hour, and Discord can ask for a longer wait before a retry. */
+async function after(id: number, ms: number, fn: () => void) {
+    do await phoenix.sleep(Math.min(ms, HOUR)); while ((ms -= HOUR) > 0 && live.has(id));
+    if (live.has(id)) fn();
+}
 
 export const setTimeout = (fn: () => void, ms = 0) => {
     const id = ++lastTimer;
