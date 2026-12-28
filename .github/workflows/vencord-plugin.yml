@@ -39,13 +39,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out Vencord
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: Vendicated/Vencord
           path: vencord
 
       - name: Check out this repo as a userplugin
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: vencord/src/userplugins/discord-quest-completer
 
@@ -54,9 +54,9 @@ jobs:
           package_json_file: vencord/package.json
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version: "26"
           cache: "pnpm"
           cache-dependency-path: vencord/pnpm-lock.yaml
 
