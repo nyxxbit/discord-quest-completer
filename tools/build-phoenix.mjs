@@ -24,6 +24,7 @@ const defines = { IS_DISCORD_DESKTOP: true, IS_VESKTOP: false, "VencordNative.pl
 const bundle = execSync([
     "npx --yes esbuild@0.25.12 phoenix/index.ts --bundle --format=iife --target=es2020 --log-level=warning",
     ...vencord.map(name => `--alias:${name}=./phoenix/host.ts`),
+    "--inject:./phoenix/globals.ts",
     ...Object.entries(defines).map(([name, value]) => `--define:${name}=${value}`),
 ].join(" "), { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
 

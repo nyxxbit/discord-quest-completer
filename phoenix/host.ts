@@ -18,10 +18,10 @@ declare const phoenix: any;
 const HEARTBEAT_MS = 60_000;
 
 export class Logger {
-    debug(...args: unknown[]) { phoenix.log.debug(...args); }
-    info(...args: unknown[]) { phoenix.log.info(...args); }
-    warn(...args: unknown[]) { phoenix.log.warn(...args); }
-    error(...args: unknown[]) { phoenix.log.error(...args); }
+    debug = console.debug;
+    info = console.info;
+    warn = console.warn;
+    error = console.error;
 }
 const logger = new Logger();
 

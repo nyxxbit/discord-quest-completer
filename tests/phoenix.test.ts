@@ -6,8 +6,8 @@
 
 /*
  * Runs the built Phoenix plugin, the file a user installs, in a bare realm like Sunbird's QuickJS:
- * no timers, no console, no AbortController. `phoenix` is the only global it gets, backed by a
- * small quest server on a virtual clock.
+ * no timers, no console, no AbortController, and every built-in frozen, globalThis included. It gets
+ * `phoenix` as an argument, backed by a small quest server on a virtual clock.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -29,6 +29,14 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 const VIDEO = "1001", GAME = "1002";
 
+/** A plugin that writes to globalThis loses the write without an error, so the realm has to refuse it too. */
+const FREEZE = `(function freeze(value) {
+    if (Object(value) !== value || Object.isFrozen(value)) return;
+    Object.freeze(value);
+    freeze(Object.getPrototypeOf(value));
+    for (const { value: v, get, set } of Object.values(Object.getOwnPropertyDescriptors(value))) [v, get, set].forEach(freeze);
+})(globalThis)`;
+
 function apiQuest(id: string, key: string, target: number, name: string) {
     return {
         id, traffic_metadata_sealed: "sealed", user_status: null as any,
@@ -49,7 +57,7 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
     const lastBeat = new Map<string, number>();
 
     const reply = (status: number, body: unknown) => ({ status, ok: status < 300, json: () => structuredClone(body) });
-    const log = (level: string) => (...args: any[]) => { logs.push(`${level} ${args.map(a => a?.stack ?? String(a)).join(" ")}`); };
+    const log = (level: string) => (...args: any[]) => { logs.push(`${level} ${args.map(a => typeof a === "string" ? a : JSON.stringify(a)).join(" ")}`); };
 
     const phoenix = {
         platform: "windows",
@@ -89,8 +97,11 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
         },
     };
 
-    // V8 gives every realm these two. QuickJS has neither.
-    vm.runInContext(`delete globalThis.console; delete globalThis.Intl;\n${bundle}`, vm.createContext({ phoenix }));
+    const realm = vm.createContext(vm.constants.DONT_CONTEXTIFY as any);
+    // V8 gives every realm the first two and QuickJS has neither. QuickJS has the third and V8 leaves it to Node.
+    delete realm.console; delete realm.Intl; realm.queueMicrotask = queueMicrotask;
+    vm.runInContext(FREEZE, realm);
+    vm.runInContext("Function", realm)("phoenix", bundle)(phoenix);
     const settle = () => new Promise<void>(resolve => { setImmediate(resolve); });
     async function run(ms: number) {
         const until = now + ms;
@@ -206,4 +217,13 @@ test("the command declares only what Sunbird accepts, and unloading stops the en
     assert.equal(host.sent.at(-1)!.body.terminal, true, "the game was running and came down");
     await host.run(10 * 60_000);
     assert.equal(host.sent.length, count);
+});
+
+test("an Error reaches Sunbird's log as text", async () => {
+    const lines: unknown[][] = [];
+    (globalThis as any).phoenix = { log: { error: (...args: unknown[]) => lines.push(args) } };
+    const { console } = await import("../phoenix/globals");
+    console.error("Fatal:", new Error("boom"));
+    assert.equal(lines[0][0], "Fatal:");
+    assert.match(String(lines[0][1]), /^Error: boom/);
 });

@@ -9,8 +9,6 @@
  * the Vencord plugin ships; host.ts stands in for the parts of Discord they talk to.
  */
 
-import "./globals";
-
 import plugin from "../index";
 import { FluxDispatcher, refreshQuests, replies } from "./host";
 
