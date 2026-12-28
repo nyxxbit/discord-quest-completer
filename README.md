@@ -1,6 +1,6 @@
 # Orion
 
-[![Version](https://img.shields.io/badge/v4.11.8-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://github.com/nyxxbit/discord-quest-completer/releases/latest)
+[![Version](https://img.shields.io/badge/v4.12.0-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://github.com/nyxxbit/discord-quest-completer/releases/latest)
 [![Stars](https://img.shields.io/github/stars/nyxxbit/discord-quest-completer?style=for-the-badge&color=faa61a)](https://github.com/nyxxbit/discord-quest-completer/stargazers)
 [![License](https://img.shields.io/badge/MIT-green?style=for-the-badge)](LICENSE)
 
@@ -183,6 +183,11 @@ Bug reports, PRs and docs all welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) has 
 ---
 
 ## Changelog
+
+### v4.12.0
+- **Orion runs on Phoenix, Discord's native client.** Asked for by [@dadodasyra](https://github.com/dadodasyra) in [#114](https://github.com/nyxxbit/discord-quest-completer/issues/114). `orion-phoenix.js` is the plugin's own engine built for [Sunbird](https://github.com/sunbird-tools/sunbird), a client mod made for Phoenix, and `/orion` starts, stops and lists it as before. Phoenix has no list of running games to put a fake one in, so this build sends the quest heartbeat itself, once a minute. Game, video and activity quests run, achievement quests are left out. On a live client Discord credited a game quest with its full 900 seconds and closed a video quest. Activity quests have only run against a local stand-in there, since none is on offer right now.
+- **Quests of the same game share one play session.** Proposed by [@Herzchens](https://github.com/Herzchens) in [#96](https://github.com/nyxxbit/discord-quest-completer/issues/96). Discord credits the accepted quests of one game in turns for as long as that game is up, so three rewards for one game used to cost three sessions back to back. They run off one process now, a quest accepted while the game is already up included, and count as one game for the limit. The 25 minute limit of a game quest counts from its last credit, and the userscript's panel no longer counts seconds for a quest that is waiting its turn.
+- **Game quests name a real executable again.** Discord took the executables out of the endpoint Orion read them from in December 2026, so every game got a made-up path, `marvel rivals/marvelrivals.exe` for one, which is not in Discord's own list. Orion now makes the request the client itself makes when it sees a game. On a live client the heartbeats name `win64/marvel-win64-shipping.exe` again.
 
 ### v4.11.8
 - **Quests you already accepted keep running when Discord stops accepting new ones.** Discord can refuse new enrollments on an account for a while. Orion has read that date since v4.10.0 and took it as a reason to stop everything, so quests that were halfway done got dropped. Measured on a live account, the block covers accepting and nothing else: a video and a game accepted before it kept earning credit and completed on the server. Both engines now run what is already accepted, leave the rest for later, and say how many are waiting and until when. On that account the block came right after the third completion within a day, set to lift 24 hours after the first of them. For companion plugins, `system.enrollment_blocked` is now a warning, since the run goes on.
