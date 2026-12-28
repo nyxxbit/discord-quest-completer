@@ -19,6 +19,7 @@ import {
     emitCompanionEvent,
 } from "./companionEvents";
 import { discordSaysResponseError } from "./discordSays";
+import { createGameSession, type GameSeat, type GameSession } from "./gameSession";
 import { HeartbeatWatchdog } from "./heartbeatWatchdog";
 import { cleanupCreatedOAuthGrants } from "./oauthLifecycle";
 import type { Patcher } from "./patcher";
@@ -192,7 +193,7 @@ export class TaskRunner {
     }
 
     /**
-     * Hold a finished quest's spoofed process for a randomised tail before dropping it.
+     * How long a finished quest's spoofed process is held before it is dropped, in ms.
      *
      * A real play session does not end on the second the quest target is reached: the player
      * keeps the game open, or leaves it running and walks away, and the overshoot is different
@@ -204,14 +205,14 @@ export class TaskRunner {
      * completedAt and sends the terminal beat itself, so what the tail extends is the presence
      * the account shows, and nothing else. It is cancellable: Stop drops the process at once.
      */
-    private async linger(t: ControlledTaskInfo, type: TaskType, gameName: string): Promise<void> {
+    private tailFor(type: TaskType, gameName: string): number {
         const maxMinutes = Number(settings.store.playSessionTail ?? 0);
-        if (!Number.isFinite(maxMinutes) || maxMinutes <= 0) return;
+        if (!Number.isFinite(maxMinutes) || maxMinutes <= 0) return 0;
 
         const maxMs = Math.round(maxMinutes * 60 * 1000);
         const tailMs = rnd(Math.round(maxMs * 0.4), maxMs);
         debug(logger, `[Task] Holding ${type} "${gameName}" for ${Math.round(tailMs / 1000)}s after completion.`);
-        await this.wait(t, tailMs);
+        return tailMs;
     }
 
     private syncStreamSpoof(): void {
@@ -286,13 +287,14 @@ export class TaskRunner {
 
     async fetchGameData(appId: string | number, appName: string): Promise<any> {
         try {
-            const res = await this.stores.API.get({ url: `/applications/public?application_ids=${appId}` });
-            const appData = res?.body?.[0];
-            const cleanName = sanitize(appData?.name || appName);
-            const { exeName, relPath } = pickExecutable(appData?.executables, cleanName);
+            // The request Discord's own client makes. /applications/public stopped carrying executables in December 2026.
+            const res = await this.stores.API.get({ url: `/games?game_ids=${appId}` });
+            const game = res?.body?.[0];
+            const cleanName = sanitize(game?.name || appName);
+            const { exeName, relPath } = pickExecutable(game?.executables, cleanName);
             return {
-                name: appData?.name || appName,
-                icon: appData?.icon,
+                name: game?.name || appName,
+                icon: game?.icon_hash,
                 exeName,
                 cmdLine: `C:\\Program Files\\${relPath.replace(/\//g, "\\")}`,
                 exePath: `c:/program files/${relPath.toLowerCase()}`,
@@ -310,6 +312,43 @@ export class TaskRunner {
                 id: appId,
             };
         }
+    }
+
+    /** The process Discord is shown while a quest of this game runs. */
+    private async createGame(appId: string | number, appName: string): Promise<FakeGame> {
+        const gameData = await this.fetchGameData(appId, appName);
+        const pid = rnd(2500, 12500) * 4;
+        return {
+            id: gameData.id,
+            name: gameData.name,
+            icon: gameData.icon,
+            pid,
+            pidPath: [pid],
+            processName: gameData.name,
+            start: Date.now(),
+            exeName: gameData.exeName,
+            exePath: gameData.exePath,
+            cmdLine: gameData.cmdLine,
+            executables: [{ os: "win32", name: gameData.exeName, is_launcher: false }],
+            windowHandle: 0,
+            fullscreenType: 0,
+            overlay: true,
+            sandboxed: false,
+            hidden: false,
+            isLauncher: false,
+        };
+    }
+
+    /** A play session of one game, for the scheduler to put that game's quests in. */
+    createSession(appId: string | number, appName: string, isRunning: () => boolean): GameSession {
+        return createGameSession({
+            load: () => this.createGame(appId, appName),
+            add: game => this.patcher.add(game),
+            remove: game => this.patcher.remove(game),
+            tail: game => this.tailFor("GAME", game.name),
+            isRunning,
+            onError: error => logger.error("[Task] Worker rejected unexpectedly:", error),
+        });
     }
 
     async claimReward(questId: string): Promise<any> {
@@ -402,35 +441,14 @@ export class TaskRunner {
         if (this.isTaskActive(t)) await this.cb.onComplete(q, t);
     }
 
-    async generic(q: Quest, t: TaskInfo, type: TaskType, fallbackKey: string): Promise<void> {
+    async generic(q: Quest, t: TaskInfo, type: TaskType, fallbackKey: string, seat?: GameSeat): Promise<void> {
         if (!this.isTaskActive(t)) return;
         const key = t.keyName || fallbackKey;
-        const gameData = await this.fetchGameData(t.appId, t.name);
-        if (!this.isTaskActive(t)) return;
+        const game = await (seat ? seat.open() : this.createGame(t.appId, t.name));
+        if (!game || !this.isTaskActive(t)) return;
 
         return new Promise<void>((resolve, reject) => {
             if (!this.isTaskActive(t)) { resolve(); return; }
-
-            const pid = rnd(2500, 12500) * 4;
-            const game: FakeGame = {
-                id: gameData.id,
-                name: gameData.name,
-                icon: gameData.icon,
-                pid,
-                pidPath: [pid],
-                processName: gameData.name,
-                start: Date.now(),
-                exeName: gameData.exeName,
-                exePath: gameData.exePath,
-                cmdLine: gameData.cmdLine,
-                executables: [{ os: "win32", name: gameData.exeName, is_launcher: false }],
-                windowHandle: 0,
-                fullscreenType: 0,
-                overlay: true,
-                sandboxed: false,
-                hidden: false,
-                isLauncher: false,
-            };
 
             let cleanupHook: () => void = () => { };
             let cleaned = false;
@@ -484,7 +502,7 @@ export class TaskRunner {
             // ourselves instead of leaving a fake process/stream behind with no owner.
             if (type === "STREAM") {
                 if (this.stores.StreamStore) {
-                    this.streamSpoofs.set(q.id, { id: gameData.id, pid, sourceName: gameData.name });
+                    this.streamSpoofs.set(q.id, { id: game.id, pid: game.pid, sourceName: game.name });
                     this.syncStreamSpoof();
                 }
                 cleanupHook = () => {
@@ -493,8 +511,7 @@ export class TaskRunner {
                     this.syncStreamSpoof();
                 };
             } else {
-                this.patcher.add(game);
-                cleanupHook = () => this.patcher.remove(game);
+                cleanupHook = () => seat?.leave();
             }
 
             if (!this.addCleanup(t, abort)) {
@@ -502,8 +519,8 @@ export class TaskRunner {
                 return;
             }
 
-            const seeded = this.readProgress(q.userStatus, key);
-            this.cb.onProgress(q.id, { name: t.name, type, cur: seeded, max: t.target, status: "RUNNING" });
+            let credited = this.readProgress(q.userStatus, key);
+            this.cb.onProgress(q.id, { name: t.name, type, cur: credited, max: t.target, status: "RUNNING" });
             // Dashboard listeners are synchronous. A listener can pause/stop this exact generation
             // from the progress publication above, which runs its cleanup before control returns.
             // Never let that dead continuation recreate a watchdog/subscription or publish started.
@@ -513,13 +530,19 @@ export class TaskRunner {
                 return;
             }
             this.emitTaskStarted(q, t, type);
-            logger.info(`[Task] Started ${type}: ${gameData.name}`);
+            logger.info(`[Task] Started ${type}: ${game.name}`);
 
-            safetyTimer = setTimeout(() => {
-                if (this.isTaskActive(t)) this.failTask(q, t, "Timeout exceeded (25m)");
-                finish();
-                resolve();
-            }, MAX_TIME) as unknown as number;
+            // Measured from the last credit, not from the start: quests of one game take turns at
+            // it, so three of 15 minutes each finish long after 25 minutes of a healthy session.
+            const armSafetyTimer = () => {
+                clearTimeout(safetyTimer);
+                safetyTimer = setTimeout(() => {
+                    if (this.isTaskActive(t)) this.failTask(q, t, "No progress for 25 minutes");
+                    finish();
+                    resolve();
+                }, MAX_TIME) as unknown as number;
+            };
+            armSafetyTimer();
 
             watchdog = new HeartbeatWatchdog({
                 questName: t.name,
@@ -567,6 +590,10 @@ export class TaskRunner {
                 lastHeartbeatFailure = null;
                 watchdog?.beat();
                 const prog = this.readProgress(d.userStatus, key);
+                if (prog > credited) {
+                    credited = prog;
+                    armSafetyTimer();
+                }
                 this.cb.onProgress(q.id, { name: t.name, type, cur: prog, max: t.target, status: "RUNNING" });
                 if (cleaned) return;
                 if (prog >= t.target) {
@@ -578,7 +605,8 @@ export class TaskRunner {
                     void (async () => {
                         try {
                             await this.cb.onComplete(q, t);
-                            if (this.isTaskActive(t)) await this.linger(t, type, gameData.name);
+                            // A game's tail belongs to the session its quests share, a stream has its own.
+                            if (this.isTaskActive(t)) await (seat ? seat.complete() : this.wait(t, this.tailFor(type, game.name)));
                             resolve();
                         } catch (error) {
                             reject(error);
@@ -643,7 +671,7 @@ export class TaskRunner {
         });
     }
 
-    GAME(q: Quest, t: TaskInfo): Promise<void> { return this.generic(q, t, "GAME", "PLAY_ON_DESKTOP"); }
+    GAME(q: Quest, t: TaskInfo, seat: GameSeat): Promise<void> { return this.generic(q, t, "GAME", "PLAY_ON_DESKTOP", seat); }
     STREAM(q: Quest, t: TaskInfo): Promise<void> { return this.generic(q, t, "STREAM", "STREAM_ON_DESKTOP"); }
 
     async ACTIVITY(q: Quest, t: TaskInfo): Promise<void> {

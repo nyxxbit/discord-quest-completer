@@ -188,7 +188,11 @@ export class Patcher {
     }
 
     add(g: FakeGame): void {
-        if (this.games.some(x => x.pid === g.pid)) return;
+        if (this.games.some(x => x.pid === g.pid)) {
+            // Already running, so this only makes Discord look at its quests again.
+            this.dispatch([], []);
+            return;
+        }
         this.games.push(g);
         this.toggle(true);
         this.syncPresenceSuppression();

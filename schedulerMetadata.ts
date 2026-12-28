@@ -23,8 +23,14 @@ export interface SchedulerTaskView {
     lane: SchedulerLane;
     active: boolean;
     started: boolean;
+    /** Quests of one game share a slot. Left out, the quest has its own. */
+    slot?: object;
 }
 
+/**
+ * Counted in slots, the unit of `limit`. Quests of one game share a slot, so a lane can report
+ * fewer running or waiting than it has `quests` entries, and never more.
+ */
 export interface SchedulerLaneSnapshot {
     /** Effective limit of the live batch in this lane; null when no batch is active. */
     readonly limit: number | null;
@@ -97,15 +103,18 @@ export class SchedulerMetadata {
         const game = { limit: this.lanes.game.limit, running: 0, waiting: 0 };
         const video = { limit: this.lanes.video.limit, running: 0, waiting: 0 };
         const quests: Record<string, SchedulerQuestSnapshot> = {};
+        /** Slot to whether any of its quests has started. */
+        const slots = { game: new Map<object | string, boolean>(), video: new Map<object | string, boolean>() };
 
         for (const task of tasks) {
             if (!task.active || this.lanes[task.lane].token == null || quests[task.questId]) continue;
             const state: SchedulerQuestState = task.started ? "running" : "waiting";
             quests[task.questId] = Object.freeze({ lane: task.lane, state });
-            const lane = task.lane === "game" ? game : video;
-            if (state === "running") lane.running++;
-            else lane.waiting++;
+            const slot = task.slot ?? task.questId;
+            slots[task.lane].set(slot, task.started || slots[task.lane].get(slot) === true);
         }
+        for (const started of slots.game.values()) game[started ? "running" : "waiting"]++;
+        for (const started of slots.video.values()) video[started ? "running" : "waiting"]++;
 
         return Object.freeze({
             lanes: Object.freeze({

@@ -17,6 +17,7 @@ import { FluxDispatcher, RestAPI } from "@webpack/common";
 
 import { isConfirmedDifferentAccount } from "./accountIdentity";
 import { COMPANION_EVENT_CODES, companionFailure, emitCompanionEvent } from "./companionEvents";
+import type { GameSeat, GameSession } from "./gameSession";
 import { setAchievementBypassHook, setOrbQuestsOnlyHook } from "./hooks";
 import { Patcher } from "./patcher";
 import { questBlocker, recordOutcome, selectQuestTaskConfig, summarizeRun, summarizeSharedGameQuests, taskEntries } from "./questConfig";
@@ -188,6 +189,7 @@ function schedulerTaskViews(): SchedulerTaskView[] {
             lane,
             active: control.active,
             started: control.started,
+            slot: control.slot,
         });
     }
     return views;
@@ -761,6 +763,8 @@ async function mainLoop(
     // Stop owns the pools, including queued closures and delayed pumps from this run.
     if (!isRunActive(runId, runRuntime)) return;
     runRuntime.cleanups.add(() => { lanes.game.close(); lanes.video.close(); });
+    // The play session each game is in, or was last in, by application id.
+    const sessions = new Map<string, GameSession>();
 
     let loopCount = 1;
     let blockReported = false;
@@ -878,9 +882,8 @@ async function mainLoop(
             }
 
             const queues: { video: ScheduledTask[]; game: ScheduledTask[]; } = { video: [], game: [] };
-            // Collected alongside the queues so the cycle can point out quests that are the same
-            // game and can progress together (issue #95). Kept separate from ScheduledTask, which
-            // deliberately carries only run/isActive.
+            // Every quest this scan scheduled, which the queues no longer tell: quests of one game
+            // are a single entry there, and one that joins a running session is none.
             const scheduledInfo: { appId: string | number; name: string; type: string; }[] = [];
 
             for (const initialQuest of active) {
@@ -990,7 +993,7 @@ async function mainLoop(
                     t.generation = control.generation;
                     setEntry(t.id, { name: t.name, type: t.type, cur: 0, max: t.target, status: "QUEUE", actionRequired: null });
 
-                    const executeTask = async () => {
+                    const executeTask = async (seat?: GameSeat) => {
                         if (!isTaskActive(runId, runRuntime, t)) return;
 
                         if (!q.userStatus?.enrolledAt) {
@@ -1045,15 +1048,15 @@ async function mainLoop(
                         if (type === "ACHIEVEMENT") return runTasks.ACHIEVEMENT(q, t);
                         if (type === "STREAM") return runTasks.STREAM(q, t);
                         if (type === "ACTIVITY") return runTasks.ACTIVITY(q, t);
-                        return runTasks.GAME(q, t);
+                        return runTasks.GAME(q, t, seat!);
                     };
 
-                    const scheduled: ScheduledTask = {
+                    const scheduled = {
                         // Lane membership is generation ownership, not account eligibility.
                         // A transient different identity must reach the dispatch gate so it can
                         // release its reservation instead of silently disappearing from the lane.
                         isActive: () => isRunActive(runId, runRuntime) && taskControls.isActive(q.id, control.generation),
-                        run: async () => {
+                        run: async (seat?: GameSeat) => {
                             if (!isRunActive(runId, runRuntime) || !taskControls.isActive(q.id, control.generation)) return;
                             const discardQueued = () => {
                                 if (taskControls.get(q.id) !== control || control.started) return;
@@ -1085,7 +1088,7 @@ async function mainLoop(
                             if (!taskControls.markStarted(q.id, control.generation)) return;
                             schedulerMetadata.notify();
 
-                            const work = executeTask().catch(error => {
+                            const work = executeTask(seat).catch(error => {
                                 // A handler exception must not leave a RUNNING/QUEUE tombstone after
                                 // release() removes the control, because the next cycle would then
                                 // skip the quest forever. Cancellation is excluded by liveness, and
@@ -1144,14 +1147,31 @@ async function mainLoop(
                         },
                     };
 
-                    queues[schedulerLaneForTaskType(type)].push(scheduled);
+                    if (type === "GAME") {
+                        const app = String(t.appId);
+                        let session = sessions.get(app);
+                        // Without an active quest the lane has dropped the session, or is about
+                        // to. "0" is a quest that names no application, which matches no other.
+                        if (!session?.isActive() || app === "0") {
+                            session = runTasks.createSession(t.appId, t.name, () =>
+                                isRunActive(runId, runRuntime) && !isConfirmedDifferentAccount(getCurrentUserId(), runUserId));
+                            sessions.set(app, session);
+                            queues.game.push(session);
+                        }
+                        control.slot = session;
+                        session.join(scheduled);
+                    } else {
+                        queues[schedulerLaneForTaskType(type)].push(scheduled);
+                    }
                     scheduledInfo.push({ appId: t.appId, name: t.name, type });
                 } catch (e: any) {
                     if (isRunActive(runId, runRuntime)) logger.error(`[Quest] Error processing ${q.id}: ${e?.message}`);
                 }
             }
 
-            const total = queues.video.length + queues.game.length;
+            // Counted in quests. One that joined a running session is new work with nothing queued.
+            const total = scheduledInfo.length;
+            const games = total - queues.video.length;
             if (total > 0 && isRunActive(runId, runRuntime)) {
                 // Only publish normal cycle events when the scan has new work to submit.
                 logger.info(`[Cycle] Starting loop #${loopCount}...`);
@@ -1161,13 +1181,13 @@ async function mainLoop(
                     level: "info",
                     message: `Submitting new work in Quest scan cycle #${loopCount}.`,
                 });
-                logger.info(`[Cycle] Processing: ${queues.video.length} videos, ${queues.game.length} games.`);
+                logger.info(`[Cycle] Processing: ${queues.video.length} videos, ${games} games.`);
                 for (const note of summarizeSharedGameQuests(scheduledInfo)) logger.info(`[Cycle] ${note}`);
                 emitCompanionEvent({
                     code: COMPANION_EVENT_CODES.CYCLE_PROCESSING,
                     category: "cycle",
                     level: "info",
-                    message: `Cycle #${loopCount} is processing ${queues.video.length} video task(s) and ${queues.game.length} game-lane task(s).`,
+                    message: `Cycle #${loopCount} is processing ${queues.video.length} video task(s) and ${games} game-lane task(s).`,
                 });
                 // Discovery must not await worker settlement: new enrollments may fill an
                 // idle slot even when a previous scan still owns other running generations.

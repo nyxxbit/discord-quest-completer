@@ -54,6 +54,8 @@ export class TaskControl {
     public readonly controller = new AbortController();
     public active = true;
     public started = false;
+    /** What holds this quest's lane slot: the quest itself, or the game session it shares. */
+    public slot: object = this;
 
     private resolveCancelled!: () => void;
 

@@ -26,10 +26,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { createGameSession, type GameSeat } from "../gameSession";
 import { isQuestExpired, recordOutcome as tsRecordOutcome, summarizeRun as tsSummarizeRun } from "../questConfig";
 import { isPremiumFeatureModule, questOrbReward } from "../questRewards";
 import { createSchedulerLane, type SchedulerLaneOptions } from "../schedulerLane";
-import type { QuestOutcome } from "../types";
+import type { FakeGame, QuestOutcome } from "../types";
 
 const SRC = readFileSync(fileURLToPath(new URL("../index.js", import.meta.url)), "utf8");
 
@@ -84,6 +85,7 @@ writeFileSync(modPath, [
     `    summarizeRun: ${body("summarizeRun")},`,
     `    parseDiscordSaysErrorBody: ${body("parseDiscordSaysErrorBody")},`,
     `    createSchedulerLane: ${body("createSchedulerLane")},`,
+    `    createGameSession: ${body("createGameSession")},`,
     "};",
 ].join("\n"));
 
@@ -92,6 +94,7 @@ const us = createRequire(import.meta.url)(modPath) as {
     findPremiumFeatures: (cache: Record<string, any>) => any;
     eligibilityWith: (mods: any) => () => boolean;
     createSchedulerLane: typeof createSchedulerLane;
+    createGameSession: typeof createGameSession;
     notExpiredWith: (mods: { QuestStore: any; }) => (q: any) => boolean;
     orbReward: (config: any) => { orbs: number; premium: number; } | null;
     recordOutcome: (m: Map<string, string>, id: string, o: string) => void;
@@ -307,5 +310,175 @@ for (const [name, make] of [["plugin", createSchedulerLane], ["userscript", us.c
         await flush();
         assert.equal(lane.busy(), false);
         assert.deepEqual(errors, []);
+    });
+}
+
+// The session is what keeps one process up for several quests, so every way of losing or doubling
+// that process is checked against both implementations.
+for (const [name, make] of [["plugin", createGameSession], ["userscript", us.createGameSession]] as const) {
+    const flush = async () => { for (let n = 0; n < 20; n++) await Promise.resolve(); };
+    function fixture() {
+        const calls: string[] = [];
+        const errors: unknown[] = [];
+        const state = { running: true, ended: false };
+        let loaded!: () => void;
+        const session = make({
+            load: () => { calls.push("load"); return new Promise(resolve => { loaded = () => resolve({ name: "game" } as FakeGame); }); },
+            add: game => calls.push("add " + game.name),
+            remove: game => calls.push("remove " + game.name),
+            tail: () => 100,
+            isRunning: () => state.running,
+            onError: error => errors.push(error),
+        });
+        /** A quest that asks for the process as soon as it starts, unless it is still being accepted. */
+        function join(accepted = true) {
+            const quest = { active: true, started: false, seat: null as unknown as GameSeat, got: undefined as FakeGame | null | undefined, end: () => {}, fail: (_: Error) => {} };
+            const open = () => quest.seat.open().then(game => { quest.got = game; });
+            session.join({
+                isActive: () => quest.active,
+                run: seat => {
+                    quest.started = true;
+                    quest.seat = seat;
+                    if (accepted) void open();
+                    return new Promise<void>((resolve, reject) => { quest.end = resolve; quest.fail = reject; }).finally(() => { quest.active = false; });
+                },
+            });
+            return Object.assign(quest, {
+                open,
+                /** Pause and Stop deactivate the quest first and give the seat up right after. */
+                cancel: () => { quest.active = false; quest.seat.leave(); },
+                complete: () => quest.seat.complete().then(quest.end),
+            });
+        }
+        const run = () => { void session.run().then(() => { state.ended = true; }); };
+        return { calls, errors, state, session, join, run, load: async () => { loaded(); await flush(); } };
+    }
+
+    test(`${name}: the quests of a game share one request and one process, and the last one out ends it`, async () => {
+        const h = fixture();
+        const a = h.join(), b = h.join();
+        assert.equal(a.started, false, "nothing starts before the lane gives the session a slot");
+        h.run();
+        await h.load();
+        assert.deepEqual(h.calls, ["load", "add game"]);
+        assert.ok(a.got && a.got === b.got);
+        a.end();
+        await flush();
+        assert.deepEqual(h.calls, ["load", "add game"]);
+        assert.equal(h.state.ended, false);
+        b.end();
+        await flush();
+        assert.deepEqual(h.calls, ["load", "add game", "remove game"]);
+        assert.equal(h.state.ended, true);
+        assert.equal(h.session.isActive(), false);
+    });
+
+    test(`${name}: a quest paused before the process is up does not take it from its sibling`, async () => {
+        const h = fixture();
+        const a = h.join(), b = h.join();
+        h.run();
+        a.cancel();
+        await h.load();
+        assert.deepEqual(h.calls, ["load", "add game"]);
+        assert.ok(b.got);
+        b.cancel();
+        assert.deepEqual(h.calls, ["load", "add game", "remove game"], "cancelling drops the process at once");
+    });
+
+    test(`${name}: no process goes up when every quest was paused, or the run stopped, during the request`, async () => {
+        for (const cancel of ["quests", "run"]) {
+            const h = fixture();
+            const a = h.join(), b = h.join();
+            h.run();
+            if (cancel === "run") h.state.running = false;
+            else { a.cancel(); b.cancel(); }
+            await h.load();
+            assert.deepEqual(h.calls, ["load"], cancel);
+            assert.equal(a.got, null, cancel);
+        }
+    });
+
+    test(`${name}: a quest still being accepted keeps the process up, and has it announced again`, async () => {
+        const h = fixture();
+        const a = h.join(), late = h.join(false);
+        h.run();
+        await h.load();
+        void a.complete();
+        await flush();
+        assert.equal(a.active, false);
+        assert.deepEqual(h.calls, ["load", "add game"]);
+        await late.open();
+        assert.deepEqual(h.calls, ["load", "add game", "add game"], "Discord gives it no heartbeat otherwise");
+        assert.ok(late.got);
+    });
+
+    test(`${name}: a quest that joins a running session starts at once`, async () => {
+        const h = fixture();
+        const a = h.join();
+        h.run();
+        await h.load();
+        const b = h.join();
+        assert.equal(b.started, true);
+        a.end();
+        await flush();
+        assert.equal(h.state.ended, false);
+        assert.equal(h.calls.includes("remove game"), false);
+    });
+
+    test(`${name}: the session has one tail, counted from its last completion`, async t => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const h = fixture();
+        const a = h.join(), b = h.join();
+        h.run();
+        await h.load();
+        void a.complete(); void b.complete();
+        await flush();
+        assert.deepEqual([a.active, b.active], [false, true], "of two that complete together, the last one waits");
+        t.mock.timers.tick(90);
+        const c = h.join();
+        await flush();
+        assert.equal(b.active, false, "nobody waits while the game is being played");
+        t.mock.timers.tick(90);
+        void c.complete();
+        t.mock.timers.tick(99);
+        await flush();
+        assert.deepEqual(h.calls, ["load", "add game", "add game"]);
+        assert.equal(h.state.ended, false, "the slot is taken until the tail is over");
+        t.mock.timers.tick(1);
+        await flush();
+        assert.deepEqual(h.calls, ["load", "add game", "add game", "remove game"]);
+        assert.equal(h.state.ended, true);
+    });
+
+    test(`${name}: Stop during the tail drops the process at once and lets the quest settle`, async t => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const h = fixture();
+        const a = h.join();
+        h.run();
+        await h.load();
+        let settled = false;
+        void a.complete().then(() => { settled = true; });
+        await flush();
+        assert.equal(settled, false);
+        a.cancel();
+        assert.deepEqual(h.calls, ["load", "add game", "remove game"]);
+        await flush();
+        assert.equal(settled, true);
+        assert.equal(h.state.ended, true);
+    });
+
+    test(`${name}: one quest failing is reported and leaves the others playing`, async () => {
+        const h = fixture();
+        const a = h.join(), b = h.join();
+        h.run();
+        await h.load();
+        const error = Error("handler died");
+        a.fail(error);
+        await flush();
+        assert.deepEqual(h.errors, [error]);
+        assert.equal(h.calls.includes("remove game"), false);
+        b.end();
+        await flush();
+        assert.equal(h.state.ended, true);
     });
 }
