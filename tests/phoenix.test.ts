@@ -80,6 +80,7 @@ function phoenixHost(quests: ReturnType<typeof apiQuest>[], options: { blockedUn
                     return reply(status, status < 300 ? { quests, quest_enrollment_blocked_until: options.blockedUntil ?? null } : { message: "no" });
                 }
                 if (path === "/users/@me/channels") return reply(200, [{ id: "555" }]);
+                if (path.startsWith("/games?game_ids=")) return reply(200, [{ name: "A Game", executables: [{ os: "win32", name: "win64/listed.exe" }] }]);
                 return reply(200, []);
             },
             async post(path: string, body: any) {
@@ -150,7 +151,7 @@ test("a video and a game quest complete through the unchanged engine", async () 
     assert.deepEqual(beats.map(b => b.body.terminal), [false, false, false, true], "beats until the target, then one terminal beat");
     assert.equal(beats[1].at - beats[0].at, 60_000);
     assert.equal(beats[0].body.application_id, `90${GAME}`);
-    assert.match(beats[0].body.executable_path, /^[^/]+\/[^/]+\.exe$/);
+    assert.equal(beats[0].body.executable_path, "win64/listed.exe");
     assert.ok(host.logs.some(l => l.includes("All available quests are completed!")), host.logs.join("\n"));
     assert.deepEqual(host.logs.filter(l => l.startsWith("error")), []);
 });
