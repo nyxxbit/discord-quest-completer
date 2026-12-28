@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import { TaskControlRegistry } from "../taskControl";
-import type { OrionRuntime, Quest, TaskInfo } from "../types";
+import type { FakeGame, OrionRuntime, Quest, TaskInfo } from "../types";
 import { flush } from "./helpers/orionHarness";
 
 const SUCCESS = "QUESTS_SEND_HEARTBEAT_SUCCESS";
@@ -53,10 +53,10 @@ function fixture(options: { onSubscribe?: (event: string, cancel: () => void) =>
     const listeners = new Map<string, Set<(event: any) => void>>();
     const attempts: string[] = [];
     const progress: string[] = [];
-    let adds = 0, removes = 0, completeCalls = 0;
+    let adds = 0, removes = 0, completeCalls = 0, claimed = "";
     const runtime: OrionRuntime = { running: true, cleanups: new Set(), skipped: new Set(), outcomes: new Map() };
     const stores = {
-        API: { get: async () => ({ body: [{ name: "fixture", executables: [] }] }) },
+        API: { get: async ({ url }: { url: string; }) => ({ body: url === "/games?game_ids=app" ? [{ name: "fixture", executables: [{ os: "win32", name: "win64/listed.exe" }] }] : [] }) },
         QuestStore: {},
         StreamStore: { getStreamerActiveStreamMetadata: () => ({ sourceName: "real" }) },
         Dispatcher: {
@@ -70,7 +70,7 @@ function fixture(options: { onSubscribe?: (event: string, cancel: () => void) =>
             unsubscribe(event: string, fn: (event: any) => void) { listeners.get(event)?.delete(fn); },
         },
     };
-    const patcher = { add() { adds++; }, remove() { removes++; } };
+    const patcher = { add(game: FakeGame) { adds++; claimed = game.exePath; }, remove() { removes++; } };
     const runner = new TaskRunner(stores as any, {} as any, patcher as any, runtime, {
         onProgress: (_id, info) => progress.push(info.status),
         onComplete: async () => { completeCalls++; await options.onComplete?.(); },
@@ -103,12 +103,21 @@ function fixture(options: { onSubscribe?: (event: string, cancel: () => void) =>
     void session.run();
     return {
         registry, control, cancel, work: done(), attempts, progress,
+        claimed: () => claimed,
         streamed: () => stores.StreamStore.getStreamerActiveStreamMetadata().sourceName,
         listenerCount: () => [...listeners.values()].reduce((sum, v) => sum + v.size, 0),
         counts: () => ({ adds, removes, completeCalls, settled }),
         heartbeat: (questId = "q", value = 10) => { for (const fn of [...(listeners.get(SUCCESS) ?? [])]) fn({ questId, userStatus: { progress: { PLAY_ON_DESKTOP: { value } } } }); },
     };
 }
+
+test("the game claims the executable Discord lists for it", async () => {
+    const h = fixture();
+    await flush();
+    h.cancel();
+    await h.work;
+    assert.equal(h.claimed(), "c:/program files/fixture/win64/listed.exe");
+});
 
 test("partial heartbeat subscription failure detaches every acquired listener", async () => {
     const h = fixture({ onSubscribe: event => { if (event === FAILURE) throw Error("partial subscription failure"); } });
@@ -210,9 +219,10 @@ test("the time limit counts from the last credit, since quests of one game take 
 test("a stream task fakes the stream alone, and puts the real one back", async () => {
     const h = fixture({ stream: true });
     await flush();
-    assert.equal(h.streamed(), "fixture");
+    const during = h.streamed();
     h.cancel();
     await h.work;
+    assert.equal(during, "fixture");
     assert.equal(h.streamed(), "real");
     assert.deepEqual(h.counts(), { adds: 0, removes: 0, completeCalls: 0, settled: true });
 });

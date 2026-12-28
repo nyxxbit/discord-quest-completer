@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createGameSession } from "../gameSession";
+import { pickExecutable } from "../questConfig";
 import type { FakeGame } from "../types";
 import { flush } from "./helpers/orionHarness";
 
@@ -95,6 +96,14 @@ function fixture(options: { onSubscribe?: (event: string, stop: () => void) => v
         limit: () => [...timers].find(([, ms]) => ms === 1500000)?.[0],
     };
 }
+
+test("the game claims the executable Discord lists for it", async () => {
+    const from = source.indexOf("        async fetchGameData(");
+    const API = { get: async ({ url }: { url: string; }) => ({ body: url === "/games?game_ids=app" ? [{ name: "fixture", executables: [{ os: "win32", name: "win64/listed.exe" }] }] : [] }) };
+    const tasks = new Function("Mods", "Logger", `return {${source.slice(from, source.indexOf("\n        },", from))}}};`)({ API }, { log() {} });
+    const game = await tasks.fetchGameData.call({ sanitize: (s: string) => s, pickExecutable }, "app", "fixture");
+    assert.equal(game.exePath, "c:/program files/fixture/win64/listed.exe");
+});
 
 test("standalone partial subscribe failure rolls back acquired listeners, timers and process", async () => {
     const h = fixture({ onSubscribe: event => { if (event === failure) throw Error("partial subscription"); } });

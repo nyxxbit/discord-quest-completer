@@ -216,7 +216,7 @@ It is not the only egress point, and an earlier revision of this document was wr
 
 | through the queue | direct |
 | --- | --- |
-| `POST /quests/{id}/enroll` | `GET /applications/public` (game metadata, and the same lookup inside the bypass) |
+| `POST /quests/{id}/enroll` | `GET /games` (the game's name and executables), `GET /applications/public` (the app's name, inside the bypass) |
 | `POST /quests/{id}/heartbeat` | `POST /quests/{id}/claim-reward` |
 | `POST /quests/{id}/video-progress` | the whole OAuth chain: `GET`/`DELETE /oauth2/tokens`, `POST /oauth2/authorize`, `POST /applications/{id}/proxy-tickets` |
 | | the raw `fetch()` calls to the local relay and to `*.discordsays.com` |
